@@ -48,6 +48,11 @@ Primera versión pensada para instalarse y usarse fuera del repositorio.
   `dfemu_flow_create` borra la app si falla a mitad en vez de dejar un `emu_` a medias.
 - **`dfemu validate` avisa cuando el patrón no existe** (antes salía 0 sin decir nada) y
   `dfemu reload NOMBRE` ya no manda el nombre al tenant como si fuera un id de app.
+- **El MCP acepta ids de app con guiones** (el tenant de pruebas usa UUID): `_flow` los resuelve
+  leyendo el flujo, sin depender de un listado que se corta en 100. Antes `flow_clone`/`task_list`
+  con ese id decían «no existe un flujo».
+- Medido contra el tenant: `validatescript` filtra sintaxis (`LOAD ;` = 0 errores, `( esto no es
+  qlik` = 1), así que el cerrojo de `dfemu_script_set` no sustituye a recargar la app.
 - `dfemu flow show` acepta el id de app que promete su `--help`; un `.dfw` que no es un objeto se
   rechaza con el nombre del archivo.
 - `dfemu_script_set --path` fallaba con `TypeError` en Python 3.11 y 3.12

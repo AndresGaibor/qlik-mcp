@@ -129,7 +129,7 @@ Es la misma regla de `CLAUDE.md`, aplicada aquí en código y con prueba propia.
 | Área | Garantías del servidor |
 |---|---|
 | **Dataflow** (`dfemu_flow_*`) | Solo flujos `emu_*`; **copia en `out/backups/` antes de cada `PUT`** (la ruta vuelve en la respuesta); un processor que no está en el catálogo se rechaza sin llamar a la API; `flow_create` borra la app si falla a mitad, para no dejar un `emu_` a medias; `flow_push` valida en un clon y lo descarta. |
-| **Qlik script** (`dfemu_script_*`) | `script_set` **valida antes de escribir**: si el servidor da errores no sube nada (con `force: true` sí, y lo dice); `script_get` corta a 40 000 caracteres para no inundar el contexto; la escritura exige el prefijo `emu_`. |
+| **Qlik script** (`dfemu_script_*`) | `script_set` **valida antes de escribir**: si el servidor da errores no sube nada (con `force: true` sí, y lo dice). Ojo: `validatescript` comprueba sintaxis, no que los archivos existan — medido: `LOAD ;` da 0 errores y `( esto no es qlik` da 1; `script_get` corta a 40 000 caracteres para no inundar el contexto; la escritura exige el prefijo `emu_`. |
 | **Automate** (`dfemu_automation_*`, `dfemu_task_*`) | Crear, habilitar y copiar exigen nombre `emu_*`; ejecutar, parar y arrancar exigen `confirm: true`; borrar exige además `DFEMU_MCP_ALLOW_DESTRUCTIVE=1`. `automation_run` acepta `wait: false` (devuelve el id al instante) y `timeout`. |
 
 En las tres áreas **los errores vuelven redactados** (`emulator/redact.py`): sin el host del tenant,

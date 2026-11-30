@@ -27,6 +27,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, TextIO
 
 from . import __version__, redact
@@ -34,6 +35,8 @@ from . import __version__, redact
 PROTOCOL = "2025-06-18"
 SERVER = {"name": "dfemu", "version": __version__}
 RUN_TERMINAL = ("finished", "failed", "stopped", "canceled", "cancelled", "success", "completed")
+# id de app: 24 caracteres (formato clasico) o UUID (el que usa el tenant de pruebas)
+_ID_DE_APP = re.compile(r"(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 RISK_ENV = {"write": "DFEMU_MCP_ALLOW_WRITE", "execute": "DFEMU_MCP_ALLOW_EXECUTE",
             "destructive": "DFEMU_MCP_ALLOW_DESTRUCTIVE"}
 
@@ -160,12 +163,19 @@ class Tools:
         return self._remotes[apply]
 
     def _flow(self, name: str) -> Any:
+        """El flujo por nombre exacto o por id (24 caracteres o UUID, que es lo que usa el tenant).
+
+        Por id no se busca en el listado: `v1/items` se corta en 100 y el flujo puede no estar.
+        Se lee el flujo y se arma la referencia con su nombre real.
+        """
         remote = self.remote(False)
-        if re.fullmatch(r"[0-9a-f]{24}", name or ""):
-            for f in remote.list_dataflows():
-                if f.app_id == name:
-                    return f
-            raise Failed(f"no existe un flujo con id `{name}`")
+        if _ID_DE_APP.fullmatch(name or ""):
+            try:
+                dump = remote.pull(name)
+            except Exception as e:
+                raise Failed(str(e)) from e
+            nombre = str(((dump.get("dataflow") or {}).get("name")) or name)
+            return SimpleNamespace(name=nombre, app_id=name)
         try:
             return remote.find(name)  # por nombre: el listado general se trunca
         except Exception as e:

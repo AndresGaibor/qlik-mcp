@@ -66,8 +66,8 @@ class Remoto:
     def pull(self, app_id):
         self.llamadas.append("pull")
         if app_id == "e" * 24:  # app recien creada: el grafo llega vacio
-            return {"dataflowId": DF, "dataflow": {"graph": {"nodes": [], "edges": []}}}
-        return {"dataflowId": DF, "dataflow": {"graph": grafo()}}
+            return {"dataflowId": DF, "dataflow": {"graph": {"nodes": [], "edges": []}, "name": self.nombre}}
+        return {"dataflowId": DF, "dataflow": {"graph": grafo(), "name": self.nombre}}
 
     # escritura
     def push_graph(self, clone, graph):
@@ -238,6 +238,19 @@ def test_script_set_con_force_subes_aunque_no_valide():
     puentes[False].errores = [{"qErrorString": "Invalid expression"}]
     mensaje = t.script_set(APP, script="LOAD ;", force=True)
     assert "forzado" in mensaje and puentes[True].eventos == ["set"]
+
+
+def test_el_cerrojo_solo_rechaza_lo_que_el_servidor_rechaza():
+    """Medido contra el tenant: `LOAD ;` valida (0 errores) y `( esto no es qlik` da 1.
+
+    El cerrojo no inventa reglas: si el servidor acepta el script, se sube.
+    """
+    t, _, puentes = tools()
+    puentes[False].errores = [{"qErrorString": "unexpected end of input"}]
+    with pytest.raises(mcp.Failed, match="no valida"):
+        t.script_set(APP, script="( esto no es qlik")
+    puentes[False].errores = []
+    assert "script subido" in t.script_set(APP, script="LOAD ;")
 
 
 def test_script_set_exige_el_prefijo_emu():

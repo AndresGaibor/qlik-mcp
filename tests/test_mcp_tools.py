@@ -53,7 +53,8 @@ class Remoto:
         raise mcp.Failed(f"no existe un flujo `{name}`")
 
     def pull(self, app_id):
-        return {"dataflow": {"graph": self.graph}}
+        nombre = next((f.name for f in self.flows if f.app_id == app_id), "emu_uno")
+        return {"dataflow": {"graph": self.graph, "name": nombre}}
 
 
 def tools(**kw):
@@ -83,8 +84,23 @@ def test_flow_por_id_y_por_nombre(monkeypatch):
     assert t._flow("emu_uno").name == "emu_uno"
 
 
+def test_flow_por_id_con_guiones_no_depende_del_listado():
+    """Medido: el tenant usa ids con guiones; el listado se corta en 100 y el flujo puede no estar."""
+    t, remoto = tools(flows=[])
+    remoto.pull = lambda app_id: {"dataflow": {"name": "fundamentos"}, "dataflowId": "f" * 24}
+    ref = t._flow("5180e677-3d17-49d9-9cba-c1c9ccf9ae41")
+    assert ref.name == "fundamentos"
+    assert ref.app_id == "5180e677-3d17-49d9-9cba-c1c9ccf9ae41"
+
+
 def test_flow_por_id_desconocido_falla():
-    t, _ = tools(flows=[Ref("emu_uno")])
+    """Por id se lee el flujo: si no existe, el puente lo dice y el MCP lo traduce a `Failed`."""
+    t, remoto = tools(flows=[Ref("emu_uno")])
+
+    def pull(app_id):
+        raise mcp.Failed(f"no existe un flujo con id `{app_id}`")
+
+    remoto.pull = pull
     with pytest.raises(mcp.Failed, match="no existe un flujo con id"):
         t._flow("b" * 24)
 
