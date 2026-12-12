@@ -315,6 +315,7 @@ def test_automation_run_espera_y_resume_los_estados(monkeypatch):
     monkeypatch.setattr(automate, "run", lambda b, i, c="api": {"id": "r1", "status": "QUEUED"})
     estados = iter([[{"id": "r1", "status": "RUNNING"}], [{"id": "r1", "status": "COMPLETED"}]])
     monkeypatch.setattr(automate, "runs", lambda b, i: next(estados))
+    monkeypatch.setattr(automate, "run_debug", lambda b, i, r: {})
     monkeypatch.setattr(mcp.time, "sleep", lambda s: None)
 
     t, _, _ = tools()
@@ -368,12 +369,19 @@ def test_automation_run_avisa_si_el_debug_no_se_puede_leer(monkeypatch):
     assert "debug: no disponible" in salida
 
 
-def test_automation_run_terminal_sin_diagnostico_no_pide_el_log(monkeypatch):
-    def no_debe_llamarse(*a):
-        raise AssertionError("un run que termina bien no pide debug")
-
-    salida = _run_con_estado(monkeypatch, "finished", no_debe_llamarse)
+def test_automation_run_finished_sin_recargas_fallidas_no_anade_aviso(monkeypatch):
+    log = json.dumps({"block": "DoReload", "out": {"status": "SUCCEEDED", "appId": APP}})
+    salida = _run_con_estado(monkeypatch, "finished", lambda b, i, r: {"log": log})
     assert salida == "ejecucion r1: finished"
+
+
+def test_automation_run_finished_avisa_si_una_recarga_interna_fallo(monkeypatch):
+    # Do Reload no hace fallar el run cuando la recarga termina FAILED: sin este aviso parece un exito
+    log = "\n".join([json.dumps({"block": "DoReload", "out": {"status": "SUCCEEDED", "appId": APP}}),
+                     json.dumps({"block": "DoReload2", "out": {"status": "FAILED", "appId": APP}})])
+    salida = _run_con_estado(monkeypatch, "finished", lambda b, i, r: {"log": log})
+    assert salida.splitlines()[0] == "ejecucion r1: finished"
+    assert "AVISO" in salida and "DoReload2: recarga FAILED" in salida and "DoReload:" not in salida
 
 
 def test_automation_run_se_detiene_en_must_stop_sin_esperar(monkeypatch):
