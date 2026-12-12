@@ -24,6 +24,7 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
 | `impala_lectura` | `SQL SELECT ... LIMIT 1000` desde Impala y `STORE` a Parquet | 1000 filas × 6 columnas |
 | `impala_escritura` | escribir 2000 filas en Impala con INSERT por lotes de 500 | `COUNT(*)` = 2000; la guarda con `CALL` hace fallar la recarga |
 | `auto_impala` | `impala_writer`: Data Flow → archivo → Automate escribe la tabla | run `finished`; `set_params table=ventas` se rechaza sin tocar el tenant |
+| `df_a_impala` | `dataflow_to_impala` con 2 destinos: recarga el Data Flow y escribe dos tablas; `mode_1`/`mode_2` cambian con `set_params` | `replace` 20 filas, `append` 40, `truncate` 20 (suma de las dos tablas) |
 | `sftp_drive` | LOAD + STORE en SFTP, STORE + LOAD en Drive | 5000 filas por SFTP; 3 de vuelta desde Drive |
 | `ui_off` | sin `DFEMU_MCP_ALLOW_UI`: 73 herramientas, ninguna de interfaz | `pivot` bloqueado con referencia a `07-limitaciones-ui.md`; `ui state` → código 2 |
 | `diagnostico` | automatización rota (app inexistente) | run `failed` con error, debug y diagnóstico |
@@ -48,6 +49,17 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
   archivo con Qlik, inspecciona cada campo con `IsNum`/`Num#`/`Frac` y genera `BIGINT`, `DOUBLE` o `STRING`;
   conserva como `STRING` los ceros a la izquierda, texto mixto y valores de más de 18 dígitos. Las fechas
   permanecen `STRING` para no adivinar el locale. `infer_types=False` conserva el modo anterior, todo `STRING`.
+- **Data Flow → Impala configurable**: plantilla `dataflow_to_impala`. El usuario arma el flujo sin pensar en
+  Impala; la automatización lo recarga y escribe lo que salió en una o varias tablas. Un destino:
+  `table`, `source` (archivo `lib://` que escribe el flujo), `mode`, `database` (esquema, `default` por omisión).
+  Varios destinos: `targets` = JSON `[{"table":..,"source":..,"mode":..,"database":..}]`; las variables quedan
+  numeradas (`table_1`, `mode_2`, `database_2`, ...) y `dfemu_automation_set_params` cambia cada una antes de
+  lanzar. Modos: `create` (crea si no existe e inserta), `replace` (borra y crea), `truncate` (crea si no existe,
+  vacía e inserta), `append` (crea si no existe e inserta). Cada destino lleva su propio bloque con tablas internas
+  `dfemu_<n>_*`: medido, reutilizar las del bloque anterior hace fallar la recarga. La tabla debe llevar `emu_`;
+  el esquema debe existir (no se crea) y solo admite letras, dígitos y `_`. Medido con dos tablas en `default`;
+  otro esquema no se ha probado en el tenant. `do_reload` no falla el run si la recarga termina `FAILED`:
+  `dfemu_automation_run` lo detecta en el debug y añade `AVISO: ... una recarga fallo`.
 - Un run no admite entradas (`POST workflows/automations/{id}/runs` con `{"context":"api"}`): los parámetros
   se fijan antes con `set_params`. La documentación REST oficial confirma que el body de `POST
   /api/workflows/automations/{id}/runs` solo contiene `context: "api"`; los valores dinámicos deben vivir
@@ -70,7 +82,8 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
 
 ## Estado final del tenant
 
-Quedan `emu_demo_df_trx` (más `emu_demo_df_trx_out.csv` y `emu_demo_df_trx_param.csv`), `emu_demo_impala_writer`,
+Quedan `emu_demo_df_trx` (más `emu_demo_df_trx_out.csv` y `emu_demo_df_trx_param.csv`, y su fuente `emu_prod_trx.csv`:
+no la borres), `emu_demo_pipeline_writer` con `emu_demo_auto_df_impala` (tablas `emu_demo_pipe_trx` y `_b`), `emu_demo_impala_writer`,
 `emu_demo_auto_impala_app`, las automatizaciones `emu_demo_auto_script`, `emu_demo_auto_dataflow` y
 `emu_demo_auto_impala`, y las plantillas `emu_e2e_*`. Archivos que no se pueden limpiar por API:
 `emu_prod_sftp.csv` en el SFTP y `emu_prod_drive_probe.csv` en Drive.

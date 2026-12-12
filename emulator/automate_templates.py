@@ -15,6 +15,7 @@ resto de escrituras.
 """
 
 import itertools
+import json
 import re
 import uuid
 from typing import Any
@@ -164,7 +165,14 @@ def _valida_valor(clave: str, valor: object) -> str:
         raise ValueError(f"el parámetro `{clave}` debe ser texto")
     if clave == "app" and not valid_id(valor):
         raise ValueError("`app` debe ser un id de aplicación")
-    if clave == "table":
+    base = re.sub(r"_\d+$", "", clave)
+    if base == "mode" and valor not in impala.MODES:
+        raise ValueError(f"modo no válido: {valor} (usa {', '.join(impala.MODES)})")
+    if base == "database":
+        impala.check_database(valor)
+    if base == "source":
+        impala.check_source(valor)
+    if base == "table":
         prefijos = policy.load().prefixes
         if not valor.startswith(prefijos):
             raise SafetyError(f"la tabla `{valor}` no lleva un prefijo permitido ({', '.join(prefijos)})")
@@ -251,7 +259,76 @@ def impala_writer(params: dict[str, str]) -> list[Bloque]:
     return script_reload({"app": params["app"], "source": params["source"], "table": params["table"]}, script)
 
 
-PLANTILLAS = ("script_reload", "dataflow_reload", "dataflow_retarget", "impala_writer")
+def _destinos(params: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
+    """Destinos de `dataflow_to_impala`: `targets` (JSON, varios) o `table`/`source` sueltos (uno, sin sufijo)."""
+    if "targets" in params:
+        try:
+            lista = json.loads(params["targets"])
+        except ValueError as e:
+            raise ValueError(f"`targets` debe ser JSON: {e}") from None
+        if not isinstance(lista, list) or not lista or not all(isinstance(d, dict) for d in lista):
+            raise ValueError("`targets` debe ser una lista no vacía de {table, source, mode?, database?}")
+        destinos = []
+        for i, d in enumerate(lista, 1):
+            if set(d) - {"table", "source", "mode", "database"} or not {"table", "source"} <= set(d):
+                raise ValueError("cada destino acepta table, source, mode y database (table y source son obligatorios)")
+            destinos.append((f"_{i}", {k: str(v) for k, v in d.items()}))
+        return destinos
+    return [("", {k: params[k] for k in ("table", "source", "mode", "database") if k in params})]
+
+
+def dataflow_to_impala(params: dict[str, str]) -> list[Bloque]:
+    """Data Flow -> archivo(s) -> tabla(s) de Impala, todo desde una automatización configurable.
+
+    Recarga el Data Flow (`dataflow_app`), reescribe el script de la app auxiliar `app` con un escritor de Impala
+    por destino y la recarga. Un destino = `table`, `source` (archivo `lib://` que escribe el Data Flow), `mode`
+    (`create`, `replace`, `truncate`, `append`; la tabla se crea si no existe en todos) y `database` (esquema,
+    `default` por omisión). Varios destinos: `targets` = JSON `[{"table":..,"source":..,"mode":..,"database":..}]`;
+    las variables quedan numeradas (`table_1`, `mode_2`, ...) y `set_params` cambia cada una. La conexión se
+    fija al crear la plantilla.
+    """
+    params = dict(params)
+    connection = params.pop("connection", "")
+    resto = set(params) - {"app", "dataflow_app", "table", "source", "mode", "database", "targets"}
+    if resto:
+        raise ValueError("parámetros admitidos: app, dataflow_app, connection, targets o table/source/mode/database")
+    faltan = sorted({"app", "dataflow_app"} - set(params))
+    if faltan or ("targets" in params) == ("table" in params or "source" in params):
+        raise ValueError("faltan parámetros: `app`, `dataflow_app` y los destinos (`targets` o `table` + `source`)")
+    if not valid_id(params["dataflow_app"]):
+        raise ValueError("`dataflow_app` debe ser un id de aplicación")
+    huecos = {"app": params["app"]}
+    partes: list[str] = []
+    for sufijo, d in _destinos(params):
+        if not {"table", "source"} <= set(d):
+            raise ValueError("faltan `table` y `source`")
+        mode = d.get("mode", "append")
+        db = d.get("database", "default")
+        if mode not in impala.MODES:
+            raise ValueError(f"modo no válido: {mode} (usa {', '.join(impala.MODES)})")
+        base = impala.writer_script(connection, MARCA_TABLA, MARCA_FUENTE, mode=mode, database=db,
+                                    table_var=True, mode_var=True, database_var=True,
+                                    label=f"dfemu{sufijo}" if sufijo else "dfemu")
+        cambios = {f"SET vTable = '{MARCA_TABLA}';": f"SET vTable = '{{{{table{sufijo}}}}}';",
+                   f"SET vMode = '{mode}';": f"SET vMode = '{{{{mode{sufijo}}}}}';",
+                   f"SET vDb = '{db}';": f"SET vDb = '{{{{database{sufijo}}}}}';",
+                   f"[{MARCA_FUENTE}]": f"[{{{{source{sufijo}}}}}]"}
+        for antes, despues in cambios.items():
+            if base.count(antes) != 1:
+                raise ValueError("el script de Impala no tiene las marcas esperadas")
+            base = base.replace(antes, despues)
+        partes.append(base)
+        huecos |= {f"table{sufijo}": d["table"], f"source{sufijo}": d["source"], f"mode{sufijo}": mode,
+                   f"database{sufijo}": db}
+    script = "\n".join(partes)
+    pasos = script_reload(huecos, script)
+    # la recarga del Data Flow va antes de reescribir y recargar el script del escritor
+    return [*_variables_p({"dataflow_app": params["dataflow_app"]}), *pasos[:-3],
+            do_reload("{ $.p_dataflow_app }", wait=True).copy() | {"name": "DoReloadDataflow"},
+            *pasos[-3:]]
+
+
+PLANTILLAS = ("script_reload", "dataflow_reload", "dataflow_retarget", "impala_writer", "dataflow_to_impala")
 
 
 def plantilla(nombre: str, params: dict[str, str], script_template: str = "") -> list[Bloque]:
@@ -263,6 +340,8 @@ def plantilla(nombre: str, params: dict[str, str], script_template: str = "") ->
         return dataflow_retarget(params)
     if nombre == "impala_writer":
         return impala_writer(params)
+    if nombre == "dataflow_to_impala":
+        return dataflow_to_impala(params)
     raise ValueError(f"plantilla desconocida: {nombre}; usa una de: {', '.join(PLANTILLAS)}")
 
 

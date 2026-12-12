@@ -99,6 +99,70 @@ def test_impala_writer_sustituye_tabla_y_fuente_por_variables():
     assert "DROP TABLE IF EXISTS" in script
 
 
+def _dataflow_to_impala(**extra):
+    params = {"app": A, "dataflow_app": "c" * 24, "connection": "Espacio de prueba:Conexion Impala",
+              "table": "emu_demo_trx", "source": "lib://Espacio:DataFiles/x.csv", **extra}
+    return at.plantilla("dataflow_to_impala", params)
+
+
+def test_dataflow_to_impala_recarga_el_flujo_antes_de_escribir_y_deja_el_modo_configurable():
+    bloques = at.build_workspace(_dataflow_to_impala(mode="truncate"))["blocks"]
+    nombres = [b["name"] for b in bloques]
+    assert nombres.index("DoReloadDataflow") < nombres.index("setLoadScript") < nombres.index("DoReload")
+    assert _valor(bloques, "p_mode") == "truncate"
+    script = _valor(bloques, "Script")
+    assert "SET vMode = '{ $.p_mode }';" in script
+    assert "SET vTable = '{ $.p_table }';" in script
+    assert "CREATE TABLE IF NOT EXISTS" in script and "TRUNCATE TABLE" in script and "DROP TABLE IF EXISTS" in script
+    assert _entrada(_bloque(bloques, "DoReloadDataflow"), at.ENTRADA_RELOAD_APP) == "{ $.p_dataflow_app }"
+
+
+def test_dataflow_to_impala_script_pasa_la_guarda_de_sql():
+    from emulator import policy
+    from emulator.impala import writer_script
+    policy.check_sql(writer_script("S:C", "emu_t", "lib://S:DataFiles/x.csv", mode="truncate", table_var=True, mode_var=True))
+
+
+def test_dataflow_to_impala_varios_destinos_y_esquemas():
+    destinos = json.dumps([{"table": "emu_a", "source": "lib://S:DataFiles/a.csv", "mode": "truncate"},
+                           {"table": "emu_b", "source": "lib://S:DataFiles/b.csv", "database": "analitica"}])
+    steps = at.plantilla("dataflow_to_impala", {"app": A, "dataflow_app": "c" * 24, "connection": "S:C", "targets": destinos})
+    bloques = at.build_workspace(steps)["blocks"]
+    assert _valor(bloques, "p_table_1") == "emu_a" and _valor(bloques, "p_table_2") == "emu_b"
+    assert _valor(bloques, "p_mode_1") == "truncate" and _valor(bloques, "p_mode_2") == "append"
+    assert _valor(bloques, "p_database_1") == "default" and _valor(bloques, "p_database_2") == "analitica"
+    script = _valor(bloques, "Script")
+    assert script.count("SET vTable = ") == 2 and "SET vDb = '{ $.p_database_2 }';" in script
+    assert "[{ $.p_source_1 }]" in script and "[{ $.p_source_2 }]" in script
+    assert "`$(vDb)`.`$(vTable)`" in script
+    # cada bloque usa tablas internas propias (reutilizar las del anterior rompe la recarga en Qlik)
+    assert "[dfemu_1_src]" in script and "[dfemu_2_src]" in script and "[dfemu_src]" not in script
+
+
+def test_dataflow_to_impala_rechaza_destinos_mal_formados():
+    base = {"app": A, "dataflow_app": "c" * 24, "connection": "S:C"}
+    for malo in ("no es json", "[]", json.dumps([{"table": "emu_a"}]),
+                 json.dumps([{"table": "ventas", "source": "lib://S:DataFiles/a.csv"}])):
+        with pytest.raises((ValueError, SafetyError)):
+            at.plantilla("dataflow_to_impala", {**base, "targets": malo})
+    with pytest.raises(ValueError, match="targets"):
+        at.plantilla("dataflow_to_impala", {**base, "targets": json.dumps([{"table": "emu_a", "source": "lib://S:D/a.csv"}]),
+                                            "table": "emu_a"})
+
+
+def test_set_params_valida_modo_esquema_y_tabla_numerados():
+    for k, v in (("mode_2", "upsert"), ("database_1", "a;b"), ("table_2", "ventas")):
+        with pytest.raises((ValueError, SafetyError)):
+            at._valida_valor(k, v)
+
+
+def test_dataflow_to_impala_rechaza_modo_y_tabla_invalidos():
+    with pytest.raises(ValueError, match="modo no válido"):
+        _dataflow_to_impala(mode="upsert")
+    with pytest.raises(SafetyError):
+        _dataflow_to_impala(table="ventas")
+
+
 def test_dataflow_retarget_reescribe_el_script_de_la_app_y_recarga():
     bloques = at.plantilla("dataflow_retarget", {"app": A, "from_file": "emu_out", "file": "emu_nuevo"})
     nombres = [b["name"] for b in bloques]

@@ -11,6 +11,7 @@ Las verificaciones de laboratorio por SSH solo corren si `DFEMU_LAB_SSH` esta de
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -498,7 +499,7 @@ def id_creado(texto: str) -> str:
 
 def correr(t: mcp.Tools, auto: str) -> str:
     r = t.automation_run(auto, wait=True, timeout=600)
-    exige("finished" in r.splitlines()[0] and "failed" not in r.splitlines()[0], r)
+    exige("finished" in r.splitlines()[0] and "failed" not in r.splitlines()[0] and "AVISO" not in r, r)
     return r
 
 
@@ -714,6 +715,52 @@ def auto_impala(t: mcp.Tools, e: Escenario) -> None:
     e.paso("set_params table=ventas -> rechazado sin tocar el tenant", rechazo, reintentar=False)
 
 
+def df_a_impala(t: mcp.Tools, e: Escenario) -> None:
+    """Data Flow -> archivo -> Impala desde una sola automatizacion; el modo se elige con set_params."""
+    ref = conexion_impala(t)
+    tabla = "emu_demo_pipe_trx"
+    app_df = e.paso("app del Data Flow emu_demo_df_trx", lambda: str(t._flow(DF_NOMBRE).app_id))
+    app_w = e.paso("app escritora emu_demo_pipeline_writer", lambda: app_demo(t, "emu_demo_pipeline_writer", "// emu_demo_pipeline_writer"))
+    e.paso("descartar automatizacion previa", lambda: descartar_automatizacion(t, "emu_demo_auto_df_impala"))
+    destinos = json.dumps([{"table": tabla, "source": f"{LIB}/{DF_SALIDA}", "mode": "replace"},
+                           {"table": tabla + "_b", "source": f"{LIB}/{DF_SALIDA}", "mode": "replace", "database": "default"}])
+    texto = e.paso("plantilla dataflow_to_impala (2 destinos)", lambda: t.automation_template(
+        "dataflow_to_impala", "emu_demo_auto_df_impala",
+        {"app": app_w, "dataflow_app": app_df, "connection": ref, "targets": destinos}))
+    auto = id_creado(texto) if texto else ""
+
+    def filas() -> int:
+        r = t.app_eval("emu_demo_pipeline_writer", "Sum(filas)")  # suma de las dos tablas (mismo [dfemu_check])
+        m = re.search(r'"qNum":\s*([0-9.]+)', r)
+        exige(m is not None, f"sin resultado: {r[:200]}")
+        return int(float(m.group(1))) if m else -1
+
+    def ejecutar(modo: str, esperado: int) -> None:
+        def fijar() -> str:
+            return str(t.automation_set_params(auto, {"mode_1": modo, "mode_2": modo}))
+
+        def comprobar() -> str:
+            n = filas()
+            exige(n == esperado, f"{n} filas, se esperaban {esperado}")
+            return f"{n} filas"
+
+        e.paso(f"set_params mode_1/mode_2={modo}", fijar, reintentar=False)
+        e.paso(f"automation_run {modo}", lambda: correr(t, auto), reintentar=False)
+        e.paso(f"{modo}: filas = {esperado}", comprobar, reintentar=False)
+
+    for modo, esperado in (("replace", 20), ("append", 40), ("truncate", 20)):
+        ejecutar(modo, esperado)
+
+    def rechazo() -> str:
+        try:
+            t.automation_set_params(auto, {"mode_2": "upsert"})
+        except Exception as err:  # noqa: BLE001 - se espera ValueError
+            return f"rechazado: {err}"
+        raise AssertionError("mode=upsert fue aceptado")
+
+    e.paso("mode=upsert rechazado", rechazo, reintentar=False)
+
+
 def sftp_drive(t: mcp.Tools, e: Escenario) -> None:
     sftp = f"lib://{ESPACIO_CONEXIONES}:SFTP//upload"  # medido: la ruta lleva `//upload/`; sin ella, `Resource not found`
     leer_sftp = (f"[dfemu_sftp]: LOAD * FROM [{sftp}/test_automate.csv] (txt, utf8, embedded labels, delimiter is ',', msq);\n"
@@ -814,7 +861,7 @@ ESCENARIOS: dict[str, Callable[[mcp.Tools, Escenario], None]] = {
     "sftp_drive": sftp_drive, "ui_off": ui_off, "diagnostico": diagnostico,
     "archivos": archivos, "script": script, "dataflow": dataflow, "lote": lote,
     "auto_script": auto_script, "auto_dataflow": auto_dataflow, "auto_retarget": auto_retarget, "impala_lectura": impala_lectura,
-    "impala_escritura": impala_escritura, "auto_impala": auto_impala}
+    "impala_escritura": impala_escritura, "auto_impala": auto_impala, "df_a_impala": df_a_impala}
 
 
 def limpiar(t: mcp.Tools) -> None:
@@ -824,7 +871,8 @@ def limpiar(t: mcp.Tools) -> None:
         if f.name.startswith("emu_prod_"):
             remote.discard(f.app_id)
             print("borrada app", redact.texto(f.name))
-    propios = [n for n in files if n.startswith("emu_prod_")]
+    # emu_prod_trx.csv es la fuente de los flujos demo (emu_demo_*): se conserva
+    propios = [n for n in files if n.startswith("emu_prod_") and n != TRX_CSV]
     if propios:
         remote.discard_files(propios)
         print("borrados archivos:", ", ".join(propios))

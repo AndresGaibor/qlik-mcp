@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 
 from . import policy
 
-MODES = ("create", "replace", "append")
+MODES = ("create", "replace", "append", "truncate")
 MAX_BATCH_ROWS = 5000
 
 _IDENTIFICADOR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -72,6 +72,16 @@ def _base(base: str) -> None:
         raise ValueError("el nombre de la base de datos solo admite letras, dígitos y `_`")
 
 
+def check_database(base: str) -> None:
+    """Valida el nombre de un esquema (base de datos) de Impala."""
+    _base(base)
+
+
+def check_source(fuente: str) -> None:
+    """Valida una ruta `lib://` usable como fuente del escritor."""
+    _fuente(fuente)
+
+
 def _conexion(conexion: str) -> None:
     if not _TEXTO_SEGURO.fullmatch(conexion):
         raise ValueError("el nombre de la conexión tiene caracteres que Qlik interpreta (comillas, corchetes, `$`, `;`)")
@@ -103,6 +113,9 @@ def writer_script(
     batch_rows: int = 500,
     table_var: bool = False,
     infer_types: bool = True,
+    mode_var: bool = False,
+    database_var: bool = False,
+    label: str = "dfemu",
 ) -> str:
     """Script que carga `source` y lo escribe en `database.table` de Impala en lotes de `batch_rows` filas.
 
@@ -110,7 +123,14 @@ def writer_script(
     crea `BIGINT`, `DOUBLE` o `STRING`; los números se insertan sin comillas. Con `False` todo es `STRING`.
     Las fechas se dejan como `STRING` (el formato depende del locale del script).
 
-    `mode`: `create` (la tabla no debe existir), `replace` (la borra y la crea) o `append` (solo INSERT).
+    `mode`: `create` (la tabla no debe existir), `replace` (la borra y la crea), `append` (solo INSERT) o
+    `truncate` (la crea si no existe, la vacía e inserta).
+    `mode_var=True` deja el modo en `SET vMode = '<mode>';` y el script decide al ejecutarse: crea la tabla si no
+    existe en todos los modos, `replace` la borra antes y `truncate` la vacía antes de insertar; así una
+    automatización cambia solo ese literal (`set_params mode=...`).
+    `label` renombra las tablas internas (`<label>_src`, `<label>_types`, `<label>_t`): varios escritores en un
+    mismo script necesitan etiquetas distintas (medido: reutilizar las del bloque anterior hace fallar la recarga).
+    `database_var=True` deja el esquema en `SET vDb = '<database>';` (parámetro configurable de la automatización).
     `table_var=True` deja el nombre en `SET vTable = '<table>';` con la guarda de prefijo, para que una
     automatización reemplace ese literal sin tocar el resto.
     """
@@ -124,8 +144,10 @@ def writer_script(
         raise ValueError(f"batch_rows debe estar entre 1 y {MAX_BATCH_ROWS}")
 
     prefijo = _prefijo_de(table)
-    objeto = f"`{database}`.`$(vTable)`" if table_var else f"`{database}`.`{table}`"
+    objeto = f"`{'$(vDb)' if database_var else database}`.`{'$(vTable)' if table_var else table}`"
     lineas = ["// dfemu:impala-writer v1"]
+    if database_var:
+        lineas.append(f"SET vDb = '{database}';")
     if table_var:
         lineas += [
             "// dfemu:guard-table vTable",
@@ -133,6 +155,15 @@ def writer_script(
             f"IF Left('$(vTable)', {len(prefijo)}) <> '{prefijo}' THEN",
             f"  TRACE dfemu: la tabla $(vTable) no lleva el prefijo {prefijo};",
             "  CALL dfemu_tabla_no_permitida;",
+            "END IF",
+        ]
+    if mode_var:
+        lineas += [
+            "// dfemu:mode vMode",
+            f"SET vMode = '{mode}';",
+            "IF Match('$(vMode)', 'create', 'replace', 'append', 'truncate') = 0 THEN",
+            "  TRACE dfemu: modo no valido $(vMode);",
+            "  CALL dfemu_modo_no_valido;",
             "END IF",
         ]
     lineas += [
@@ -163,10 +194,25 @@ def writer_script(
         "  LET vCols = vCols & If(i > 1, ', ') & '`' & vF & '` ' & vType;",
         "NEXT i",
     ]
-    if mode == "replace":
-        lineas.append(f"SQL DROP TABLE IF EXISTS `{database}`.`{table}` !EXECUTE_NON_SELECT_QUERY;")
-    if mode in ("create", "replace"):
-        lineas.append(f"SQL CREATE TABLE {objeto} ($(vCols)) STORED AS PARQUET !EXECUTE_NON_SELECT_QUERY;")
+    if mode_var:
+        lineas += [
+            "IF '$(vMode)' = 'replace' THEN",
+            f"  SQL DROP TABLE IF EXISTS {objeto} !EXECUTE_NON_SELECT_QUERY;",
+            "END IF",
+            f"SQL CREATE TABLE IF NOT EXISTS {objeto} ($(vCols)) STORED AS PARQUET !EXECUTE_NON_SELECT_QUERY;",
+            "IF '$(vMode)' = 'truncate' THEN",
+            f"  SQL TRUNCATE TABLE {objeto} !EXECUTE_NON_SELECT_QUERY;",
+            "END IF",
+        ]
+    else:
+        if mode == "replace":
+            lineas.append(f"SQL DROP TABLE IF EXISTS {objeto} !EXECUTE_NON_SELECT_QUERY;")
+        if mode == "create":
+            lineas.append(f"SQL CREATE TABLE {objeto} ($(vCols)) STORED AS PARQUET !EXECUTE_NON_SELECT_QUERY;")
+        if mode in ("replace", "truncate"):
+            lineas.append(f"SQL CREATE TABLE IF NOT EXISTS {objeto} ($(vCols)) STORED AS PARQUET !EXECUTE_NON_SELECT_QUERY;")
+        if mode == "truncate":
+            lineas.append(f"SQL TRUNCATE TABLE {objeto} !EXECUTE_NON_SELECT_QUERY;")
     lineas += [
         "LET vRows = NoOfRows('dfemu_src');",
         "FOR vStart = 0 TO vRows - 1 STEP vBatch",
@@ -188,7 +234,12 @@ def writer_script(
         "DROP TABLE dfemu_src;",
         "DROP TABLE dfemu_types;",
     ]
-    return "\n".join(lineas) + "\n"
+    texto = "\n".join(lineas) + "\n"
+    if label != "dfemu":
+        if not _IDENTIFICADOR.fullmatch(label):
+            raise ValueError("`label` solo admite letras, dígitos y `_`")
+        texto = re.sub(r"\bdfemu_(src|types|t)\b", lambda m: f"{label}_{m.group(1)}", texto)
+    return texto
 
 
 def reader_script(connection: str, sql: str, store_to: str = "") -> str:
