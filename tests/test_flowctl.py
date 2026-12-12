@@ -66,6 +66,14 @@ def test_simulacion_no_escribe(monkeypatch, tmp_path):
     assert "simulacion" in flowctl.push(df, _graph(), apply=False)
 
 
+def test_feeds_no_reutiliza_la_entrada_que_ocupa_after():
+    g = _graph()
+    g["nodes"].append(_node("c1", "source", "otra", outs=[("co", "DEFAULT")]))
+    g = flowctl.add_node(g, "script", "src", "s", {}, {"OPTIONAL": "otra"})
+    assert ("src", "s") in _links(g)
+    assert ("otra", "s") in _links(g)
+
+
 def test_catalogo_de_procesadores_y_puertos():
     assert len(flowctl.PROCESSORS) == 24
     assert flowctl.PROCESSORS["join"]["in"] == ["DEFAULT", "LOOKUP"]
@@ -156,7 +164,23 @@ def test_la_entrada_extra_se_conecta_por_su_puerto():
 def test_una_entrada_que_el_nodo_no_tiene_falla():
     with pytest.raises(flowctl.FlowError) as e:
         flowctl.add_node(_graph(), "filter", "src", "f", {}, {"LOOKUP": "src"})
-    assert "no tiene entrada LOOKUP" in str(e.value)
+    assert str(e.value) == "'f' tiene 0 entradas LOOKUP; pediste 1"
+
+
+def test_una_lista_conecta_cada_referencia_al_siguiente_puerto_libre():
+    g = _graph()
+    g["nodes"].append(_node("c1", "source", "otra", outs=[("co", "DEFAULT")]))
+    g = flowctl.add_node(g, "union", "src", "u", {}, {"OPTIONAL": ["src", "otra"]})
+    u = flowctl.find_node(g, "u")
+    opcionales = [h["id"] for h in u["handles"]["incoming"] if h["type"] == "OPTIONAL"]
+    enlaces = {(e["sourceHandle"], e["targetHandle"]) for e in g["edges"] if e["targetHandle"] in opcionales}
+    assert enlaces == {("ao", opcionales[0]), ("co", opcionales[1])}
+
+
+def test_una_lista_mas_larga_que_los_puertos_libres_falla_con_el_recuento():
+    with pytest.raises(flowctl.FlowError) as e:
+        flowctl.add_node(_graph(), "filter", "src", "f", {}, {"DEFAULT": ["src", "src"]})
+    assert str(e.value) == "'f' tiene 0 entradas DEFAULT; pediste 2"
 
 
 def test_un_puerto_de_salida_inexistente_falla():

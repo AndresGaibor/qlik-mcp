@@ -9,7 +9,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from emulator import bridge as B  # noqa: E402
+from emulator import bridge as B, policy  # noqa: E402
 from emulator.bridge import Bridge, BridgeError, DryRun, SafetyError  # noqa: E402
 from fakes import FakeRunner  # noqa: E402
 
@@ -424,6 +424,29 @@ def test_start_rejects_store_it_cannot_read(tmp_path, script):
     b, _ = _sched(tmp_path, EMU, {("GET", "v1/apps/A/scripts/current"): {"script": script}})
     with pytest.raises(SafetyError):
         b.post("scheduling/tasks/T1/actions/start", None)
+
+
+@pytest.mark.parametrize("escribe", [
+    lambda b: b.post("v1/data-connections", {"name": "emu_x"}),
+    lambda b: b.put("v1/data-connections/x", {"name": "emu_x"}),
+    lambda b: b.delete("v1/data-connections/x"),
+    lambda b: b.post("v1/data-credentials", {"name": "emu_x"}),
+], ids=["crear-conexion", "cambiar-conexion", "borrar-conexion", "crear-credencial"])
+def test_connections_and_credentials_are_never_written(tmp_path, escribe):
+    b, runner = make({}, tmp_path, apply=True)
+    with pytest.raises(SafetyError, match="dfemu_connection_request"):
+        escribe(b)
+    assert not runner.calls
+
+
+def test_start_allows_stores_to_a_configured_prefix(tmp_path, monkeypatch):
+    cfg = tmp_path / "dfemu.local.json"
+    cfg.write_text(json.dumps({"write_prefixes": ["dfp_"]}), encoding="utf-8")
+    monkeypatch.setattr(policy, "CONFIG", str(cfg))
+    script = SAFE.replace("emu_t.csv", "dfp_salida.csv")
+    b, runner = _sched(tmp_path, EMU, {("GET", "v1/apps/A/scripts/current"): {"script": script}})
+    b.post("scheduling/tasks/T1/actions/start", None)
+    assert writes(runner)
 
 
 def test_delete_task_only_for_emu_app(tmp_path):

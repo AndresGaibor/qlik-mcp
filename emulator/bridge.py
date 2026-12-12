@@ -7,21 +7,20 @@ import tempfile
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
+
+from . import policy
+from .policy import SafetyError
 
 # Espacio de pruebas donde se permite escribir. Sin valor por omision: se configura
 # con DFEMU_SPACE_ID para que ninguna instalacion escriba en un tenant ajeno.
 SANDBOX_SPACE_ID = os.environ.get("DFEMU_SPACE_ID", "000000000000000000000000")
-PREFIX = "emu_"
+PREFIX = policy.DEFAULT_PREFIX
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS_DIR = os.path.join(ROOT, ".tools", "qlik")  # donde `dfemu setup` instala la CLI
 CLI_FILE = os.path.join(TOOLS_DIR, "qlik.exe" if os.name == "nt" else "qlik")
 TIMEOUT_S = 60
 VALIDATE = "v1/apps/validatescript"  # única escritura-lectura permitida sin simulación
-
-
-class SafetyError(Exception):
-    pass
 
 
 class BridgeError(Exception):
@@ -116,6 +115,7 @@ def transient(err: BridgeError) -> bool:
     return any(t in texto for t in _TRANSITORIOS)
 
 
+T = TypeVar("T")
 ID_RE = re.compile(r"[A-Za-z0-9_-]+")  # ids que se interpolan en rutas de búsqueda
 
 
@@ -129,8 +129,8 @@ def valid_id(x: Any) -> bool:
     return isinstance(x, str) and ID_RE.fullmatch(x) is not None
 
 
-def _is_emu(attrs: dict) -> bool:
-    return str(attrs.get("name", "")).startswith(PREFIX) and attrs.get("spaceId") == SANDBOX_SPACE_ID
+def _writable(attrs: dict) -> bool:
+    return policy.load().writable(attrs.get("name"), attrs.get("spaceId"))
 
 
 class Bridge:
@@ -147,10 +147,25 @@ class Bridge:
             raise BridgeError(f"qlik {' '.join(args[:2])} falló (rc={rc}): {err.strip()}", rc, err)
         return out
 
+    def _with_retries(self, method: str, ejecutar: Callable[[], T]) -> T:
+        """Ejecuta `ejecutar`, reintentando los fallos transitorios solo si `method` es GET (escribir nunca se reintenta)."""
+        intentos = retries() if method.upper() == "GET" else 0
+        intento = 0
+        while True:
+            try:
+                return ejecutar()
+            except BridgeError as e:
+                if intento >= intentos or not transient(e):
+                    raise
+                time.sleep(backoff_s() * (2 ** intento))
+                intento += 1
+
+    @staticmethod
+    def _query_args(query: dict | None) -> list[str]:
+        return [arg for k, v in (query or {}).items() for arg in ("--query", f"{k}={v}")]
+
     def _raw(self, method: str, path: str, query: dict | None = None, body: Any = None) -> Any:
-        args = ["raw", method.lower(), path]
-        for k, v in (query or {}).items():
-            args += ["--query", f"{k}={v}"]
+        args = ["raw", method.lower(), path, *self._query_args(query)]
         tmp = None
         if body is not None:
             fd, tmp = tempfile.mkstemp(suffix=".json")
@@ -158,102 +173,105 @@ class Bridge:
                 json.dump(body, f, ensure_ascii=False)
             args += ["--body-file", tmp]
         try:
-            intentos = retries() if method.upper() == "GET" else 0  # escribir no se reintenta nunca
-            for intento in range(intentos + 1):
-                try:
-                    return _parse(self._run(args))
-                except BridgeError as e:
-                    if intento >= intentos or not transient(e):
-                        raise
-                    time.sleep(backoff_s() * (2 ** intento))
+            return self._with_retries(method, lambda: _parse(self._run(args)))
         finally:
             if tmp:
                 os.remove(tmp)
 
+    def download(self, path: str, dest: str, query: dict | None = None) -> None:
+        """Descarga `path` a `dest` con `qlik raw get --output-file`. Es lectura: no pasa por `_authorize`."""
+        args = ["raw", "get", path, *self._query_args(query), "--output-file", dest]
+        self._with_retries("GET", lambda: self._run(args))
+
     # --- política ----------------------------------------------------------
-    def _app_is_emu(self, app_id: str) -> bool:
+    def app_writable(self, app_id: str) -> bool:
         if not valid_id(app_id):
             raise SafetyError(f"id de app inválido: {app_id!r}")
         resp = self._raw("GET", f"v1/apps/{app_id}") or {}
-        return _is_emu(resp.get("attributes") or {})
+        return _writable(resp.get("attributes") or {})
 
     def _authorize(self, method: str, path: str, body: Any) -> None:
+        if re.match(r"v1/(data-connections|data-credentials)(/|$)", path):
+            raise SafetyError("las conexiones y credenciales no se crean ni se modifican desde dfemu: "
+                              "usa dfemu_connection_request para guiar al usuario")
         ok = False
         if method == "POST" and path == "v1/apps" and isinstance(body, dict):
             attrs = body.get("attributes") or {}
-            ok = _is_emu(attrs)
+            ok = _writable(attrs)
         elif method == "POST" and re.fullmatch(r"v1/dataflow-apps/[^/]+/actions/copy", path):
-            ok = isinstance(body, dict) and _is_emu({"name": body.get("name"), "spaceId": body.get("spaceId")})
+            ok = isinstance(body, dict) and _writable({"name": body.get("name"), "spaceId": body.get("spaceId")})
         elif method == "PUT" and (m := re.fullmatch(r"v1/dataflows/([^/]+)", path)):
             if not valid_id(m.group(1)):
                 raise SafetyError(f"id de flujo inválido: {m.group(1)!r}")
             df = self._raw("GET", path) or {}
-            ok = self._app_is_emu((df.get("context") or {}).get("dataAppId", ""))
+            ok = self.app_writable((df.get("context") or {}).get("dataAppId", ""))
         elif method == "POST" and path == "v1/reloads":
-            ok = isinstance(body, dict) and self._app_is_emu(str(body.get("appId", "")))
+            ok = isinstance(body, dict) and self.app_writable(str(body.get("appId", "")))
         elif method == "POST" and path == "v1/dataflow-apps" and isinstance(body, dict):
-            ok = _is_emu({"name": body.get("name"), "spaceId": body.get("spaceId")})  # flujo nuevo vacio
+            ok = _writable({"name": body.get("name"), "spaceId": body.get("spaceId")})  # flujo nuevo vacio
         elif method == "POST" and (m := re.fullmatch(r"v1/dataflow-apps/([^/]+)/datasources", path)):
-            ok = self._app_is_emu(m.group(1))  # el nodo fuente de un flujo: solo en apps emu_
+            ok = self.app_writable(m.group(1))  # el nodo fuente de un flujo: solo en apps emu_
         elif method == "POST" and (m := re.fullmatch(r"v1/reloads/([^/]+)/actions/cancel", path)):
             if not valid_id(m.group(1)):
                 raise SafetyError(f"id de recarga inválido: {m.group(1)!r}")
-            ok = self._app_is_emu(str((self._raw("GET", f"v1/reloads/{m.group(1)}") or {}).get("appId", "")))
+            ok = self.app_writable(str((self._raw("GET", f"v1/reloads/{m.group(1)}") or {}).get("appId", "")))
         elif m := re.fullmatch(r"v1/apps/([^/]+)", path):
             if method == "DELETE":
-                ok = self._app_is_emu(m.group(1))
+                ok = self.app_writable(m.group(1))
         elif method == "POST" and path == "v1/data-files/actions/delete":
             items = body.get("delete") if isinstance(body, dict) else None
             ids = [i.get("id") if isinstance(i, dict) else None for i in items] if isinstance(items, list) else []
             if not ids or not all(valid_id(i) for i in ids):
                 raise SafetyError("lista de ids de archivos inválida")
-            ok = all(_is_emu(self._raw("GET", f"v1/data-files/{i}") or {}) for i in ids)
+            ok = all(_writable(self._raw("GET", f"v1/data-files/{i}") or {}) for i in ids)
         elif method == "POST" and (m := re.fullmatch(r"scheduling/tasks/resources/([^/]+)/actions/reload/(on-time-schedule|on-task-event)", path)):
-            ok = self._app_is_emu(m.group(1))
+            ok = self.app_writable(m.group(1))
             if ok and m.group(2) == "on-task-event":  # la tarea previa tambien debe ser de una app emu_
                 up = body.get("onTaskId") if isinstance(body, dict) else None
-                ok = isinstance(up, str) and self._task_app_is_emu(up)
+                ok = isinstance(up, str) and self._task_app_writable(up)
         elif method == "POST" and (m := re.fullmatch(r"scheduling/tasks/([^/]+)/actions/start", path)):
             app = self._task_app(m.group(1))
-            ok = self._app_is_emu(app) and self._stores_only_emu(app)
+            ok = self.app_writable(app) and self._stores_only_writable(app)
         elif method == "DELETE" and (m := re.fullmatch(r"scheduling/tasks/([^/]+)", path)):
-            ok = self._task_app_is_emu(m.group(1))
+            ok = self._task_app_writable(m.group(1))
         elif method == "PATCH" and (m := re.fullmatch(r"scheduling/tasks/([^/]+)", path)):
             # solo habilitar o deshabilitar: un unico `replace` de /enabled con un booleano
             patch_ok = (isinstance(body, list) and len(body) == 1 and isinstance(body[0], dict)
                         and body[0].get("op") == "replace" and body[0].get("path") == "/enabled"
                         and isinstance(body[0].get("value"), bool) and set(body[0]) == {"op", "path", "value"})
-            ok = patch_ok and self._task_app_is_emu(m.group(1))
+            ok = patch_ok and self._task_app_writable(m.group(1))
         elif method == "POST" and path == "workflows/automations" and isinstance(body, dict):
-            ok = _is_emu({"name": body.get("name"), "spaceId": body.get("spaceId")})
+            ok = _writable({"name": body.get("name"), "spaceId": body.get("spaceId")})
         elif method in ("PUT", "DELETE", "POST") and (m := re.fullmatch(r"workflows/automations/([^/]+)(?:/.*)?", path)):
-            ok = self._automation_is_emu(m.group(1))
+            ok = self._automation_writable(m.group(1))
         if not ok:
             raise SafetyError(f"escritura no permitida: {method} {path}")
 
-    def _automation_is_emu(self, automation_id: str) -> bool:
+    def _automation_writable(self, automation_id: str) -> bool:
         """Una automatizacion es nuestra si su nombre lleva el prefijo y esta en el espacio permitido."""
         if not valid_id(automation_id):
             raise SafetyError(f"id de automatización inválido: {automation_id!r}")
         resp = self._raw("GET", f"workflows/automations/{automation_id}") or {}
-        return _is_emu({"name": resp.get("name"), "spaceId": resp.get("spaceId")})
+        return _writable({"name": resp.get("name"), "spaceId": resp.get("spaceId")})
 
     def _task_app(self, task_id: str) -> str:
         if not valid_id(task_id):
             raise SafetyError(f"id de tarea inválido: {task_id!r}")
         return str((self._raw("GET", f"scheduling/tasks/{task_id}") or {}).get("resourceId", ""))
 
-    def _task_app_is_emu(self, task_id: str) -> bool:
-        return self._app_is_emu(self._task_app(task_id))
+    def _task_app_writable(self, task_id: str) -> bool:
+        return self.app_writable(self._task_app(task_id))
 
-    def _stores_only_emu(self, app_id: str) -> bool:
-        """Una tarea solo arranca si todo STORE del script escribe en un archivo emu_ (no pisa salidas reales)."""
+    def _stores_only_writable(self, app_id: str) -> bool:
+        """Una tarea solo arranca si todo STORE del script escribe en un archivo permitido (no pisa salidas reales)."""
         script = str((self._raw("GET", f"v1/apps/{app_id}/scripts/current") or {}).get("script", ""))
+        prefijos = "|".join(re.escape(p) for p in policy.load().prefixes)
         words = [mm.start() for mm in re.finditer(r"(?i)\bSTORE\b", script)]
         good = [mm.start() for mm in re.finditer(
-            r"(?i)\bSTORE\s+\[[^\]]+\]\s+INTO\s+\[lib://[^\]$]*/emu_[^/\]$]*\]", script)]  # sin `$`: una variable se expande al ejecutar
+            rf"(?i:\bSTORE\s+\[[^\]]+\]\s+INTO)\s+\[lib://[^\]$]*/(?:{prefijos})[^/\]$]*\]", script)]  # sin `$`: una variable se expande al ejecutar
         if words != good:
-            raise SafetyError("el script tiene un STORE que no escribe en un archivo emu_; la tarea no se ejecuta")
+            raise SafetyError("el script tiene un STORE que no escribe en un archivo permitido por la política; "
+                              "la tarea no se ejecuta")
         return True
 
     def _audit(self, method: str, path: str, applied: bool) -> None:
@@ -289,7 +307,7 @@ class Bridge:
         return self._write("PATCH", path, body)
 
     def script_set(self, app_id: str, script: str) -> None:
-        if not self._app_is_emu(app_id):
+        if not self.app_writable(app_id):
             raise SafetyError(f"app no permitida para script: {app_id}")
         self._audit("CLI", f"app/{app_id}/script", self._apply)
         if not self._apply:

@@ -44,8 +44,14 @@ puede definir por entorno, que es lo que gana en un despliegue.
 | `DFEMU_BROWSER_SESSION` | `chrome` | sesión de `playwright-cli` para `dfemu ui` y `dfemu flow` |
 | `DFEMU_CDP_PORT` | `9222` | puerto del Chrome con depuración remota (`flow capture cdp`) |
 | `DFEMU_MCP_APPLY` | `1` | `0` deja todas las escrituras del MCP en simulacro |
-| `DFEMU_MCP_ALLOW_WRITE` / `ALLOW_EXECUTE` / `ALLOW_DESTRUCTIVE` | `1` / `1` / `0` | permisos del servidor MCP |
+| `DFEMU_MCP_ALLOW_WRITE` / `DFEMU_MCP_ALLOW_EXECUTE` / `DFEMU_MCP_ALLOW_DESTRUCTIVE` | `1` / `1` / `0` | permisos del servidor MCP |
+| `DFEMU_MCP_ALLOW_UI` | `0` | `1` permite acciones sobre la pestaña de Chrome atada con `playwright-cli` |
+| `DFEMU_MCP_STATE_DIR` | `.dfemu-mcp` | carpeta de auditoría, conocimiento local y lotes |
 | `S3_ENDPOINT`, `S3_KEY`, `S3_SECRET` | — | destino S3/MinIO real con `--s3` |
+
+La política de escritura del MCP y de los módulos remotos vive en `dfemu.local.json` (ignorado por git):
+`write_spaces` amplía los espacios permitidos y `write_prefixes` amplía los prefijos de nombres. Los prefijos y
+espacios inválidos se ignoran con aviso; no hay comodines. Las conexiones y credenciales no se crean desde dfemu.
 
 Nunca hay una variable con la API key: vive en el contexto de la CLI (`~/.qlik`).
 

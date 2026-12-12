@@ -125,7 +125,7 @@ def test_cli_rejects_something_that_is_neither_id_nor_flow(monkeypatch, capsys):
 # ----- MCP -----
 def test_mcp_reload_needs_confirm(tmp_path):
     srv = mcp.Server(tools=mcp.Tools(), env={"DFEMU_MCP_STATE_DIR": str(tmp_path)}, state_dir=tmp_path)
-    resp = srv.call("dfemu_flow_reload", {"flow": "emu_x"})
+    resp = srv.call("dfemu_app_reload", {"app": "emu_x"})
     assert resp["isError"] and "confirm=true" in resp["content"][0]["text"]
 
 
@@ -135,6 +135,6 @@ def test_mcp_reload_only_touches_emu_flows(tmp_path):
                                                "spaceId": SANDBOX_SPACE_ID, "name": "real", "resourceAttributes": {"id": APP}}]}
     tools = mcp.Tools(bridge_factory=lambda apply: Bridge(runner=r, apply=apply))
     srv = mcp.Server(tools=tools, env={"DFEMU_MCP_STATE_DIR": str(tmp_path)}, state_dir=tmp_path)
-    resp = srv.call("dfemu_flow_reload", {"flow": "real", "confirm": True})
+    resp = srv.call("dfemu_app_reload", {"app": "real", "confirm": True})
     assert resp["isError"] and "emu_" in resp["content"][0]["text"]
     assert not [c for c in r.calls if c[0] == "POST"]

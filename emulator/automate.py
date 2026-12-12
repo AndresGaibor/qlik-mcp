@@ -7,7 +7,9 @@ pruebas y simula salvo que se pase `--apply`. Las rutas son las vigentes
 
 from typing import Any
 
-from .bridge import PREFIX, SANDBOX_SPACE_ID, Bridge, SafetyError, valid_id
+from . import policy
+from .bridge import SANDBOX_SPACE_ID, Bridge, valid_id
+from .policy import SafetyError
 
 BASE = "workflows/automations"  # la CLI ya antepone /api
 
@@ -35,11 +37,11 @@ def show(bridge: Bridge, automation_id: str) -> dict:
     return bridge.get(f"{BASE}/{_id(automation_id)}") or {}
 
 
-def new(bridge: Bridge, name: str, workspace: dict | None = None, description: str = "") -> dict:
-    """Crea una automatización; el nombre debe empezar por `emu_`."""
-    if not name.startswith(PREFIX):
-        raise SafetyError(f"el nombre debe empezar por {PREFIX!r}: {name!r}")
-    body: dict[str, Any] = {"name": name, "spaceId": SANDBOX_SPACE_ID}
+def new(bridge: Bridge, name: str, workspace: dict | None = None, description: str = "",
+        space_id: str = SANDBOX_SPACE_ID) -> dict:
+    """Crea una automatización; nombre y espacio deben estar en la política de escritura."""
+    policy.check(name, space_id, "la automatización")
+    body: dict[str, Any] = {"name": name, "spaceId": space_id}
     if workspace is not None:
         body["workspace"] = workspace
     if description:
@@ -66,12 +68,11 @@ def disable(bridge: Bridge, automation_id: str) -> dict:
     return bridge.post(f"{BASE}/{_id(automation_id)}/actions/disable", {}) or {}
 
 
-def copy(bridge: Bridge, automation_id: str, name: str) -> dict:
-    """Duplica una automatización con un nombre nuevo (también `emu_`)."""
-    if not name.startswith(PREFIX):
-        raise SafetyError(f"el nombre debe empezar por {PREFIX!r}: {name!r}")
+def copy(bridge: Bridge, automation_id: str, name: str, space_id: str = SANDBOX_SPACE_ID) -> dict:
+    """Duplica una automatización con un nombre nuevo, si la política lo permite."""
+    policy.check(name, space_id, "la automatización")
     return bridge.post(f"{BASE}/{_id(automation_id)}/actions/copy",
-                       {"name": name, "spaceId": SANDBOX_SPACE_ID}) or {}
+                       {"name": name, "spaceId": space_id}) or {}
 
 
 def run(bridge: Bridge, automation_id: str, context: str = "api") -> dict:

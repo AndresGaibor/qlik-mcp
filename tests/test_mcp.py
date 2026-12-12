@@ -125,7 +125,7 @@ def test_guide_rejects_unknown_mode():
 def test_flow_list_marks_emu_prefix(tmp_path):
     srv, _ = server(tmp_path)
     out = text(call(srv, "dfemu_flow_list"))
-    assert "2 flujos visibles" in out and "1 con prefijo emu_" in out
+    assert "2 flujos visibles" in out and "1 escribibles" in out
     assert "emu_demo" in out and "real_demo" not in out
 
 
@@ -202,9 +202,10 @@ def test_flow_push_clones_and_discards(tmp_path):
 
 def test_automation_create_goes_through_the_bridge(tmp_path):
     srv, r = server(tmp_path)
-    assert "emu_nueva" in text(call(srv, "dfemu_automation_create", name="emu_nueva"))
+    assert "emu_nueva" in text(call(srv, "dfemu_automation_create", name="emu_nueva",
+                                    workspace={"nodes": []}))
     body = [c for c in r.calls if c[0] == "POST"][-1][2]
-    assert body["name"] == "emu_nueva" and body["spaceId"] == SANDBOX_SPACE_ID
+    assert (body["name"], body["spaceId"], body["workspace"]) == ("emu_nueva", SANDBOX_SPACE_ID, {"nodes": []})
 
 
 # ----- ejecucion y borrado -----
@@ -224,6 +225,12 @@ def test_destructive_is_blocked_by_default(tmp_path):
     srv, _ = server(tmp_path)
     resp = call(srv, "dfemu_flow_delete", flow="emu_demo", confirm=True)
     assert resp["isError"] and "DFEMU_MCP_ALLOW_DESTRUCTIVE=1" in text(resp)
+
+
+def test_ui_is_blocked_without_explicit_opt_in(tmp_path):
+    srv, _ = server(tmp_path)
+    resp = call(srv, "dfemu_ui", command=["status"])
+    assert resp["isError"] and "DFEMU_MCP_ALLOW_UI=1" in text(resp)
 
 
 def test_destructive_needs_confirm_even_when_allowed(tmp_path):

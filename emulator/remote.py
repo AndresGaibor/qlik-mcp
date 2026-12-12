@@ -2,15 +2,21 @@
 import copy
 import json
 import os
+import re
 import sys
 import uuid
 from typing import Any, NamedTuple
+from urllib.parse import parse_qsl, urlsplit
 
-from .bridge import PREFIX, SANDBOX_SPACE_ID, Bridge, BridgeError, SafetyError, _is_emu, valid_id
+from . import policy
+from .bridge import PREFIX, SANDBOX_SPACE_ID, Bridge, BridgeError, SafetyError, valid_id
 
 # Flujo base que solo se lee y se clona; se configura con DFEMU_BASE_APP.
 BASE_APP_ID = os.environ.get("DFEMU_BASE_APP", "00000000-0000-0000-0000-000000000001")
-LIST_LIMIT = 100  # tope de `v1/items`; por encima de él el listado puede estar truncado
+PAGE_SIZE = 100  # elementos por página de los listados del tenant
+MAX_PAGES = 50  # tope por listado: al alcanzarlo se corta y se avisa en stderr
+DATAFLOW_SUBTYPE = "dataflow-prep"  # resourceSubType de los flujos (apps de Data Flow)
+_ID_ESPACIO = re.compile(r"[0-9a-fA-F]{24}")  # id de espacio de Qlik Cloud
 
 
 class FlowRef(NamedTuple):
@@ -60,6 +66,37 @@ def _check(x: object) -> str:
     return x
 
 
+def _pagina(resp: Any, path: str) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
+    """Elementos de una página y los parámetros de la siguiente (None en la última).
+
+    Un listado llega como `{"data": [...], "links": {"next": {"href": ...}}}` o como lista sin enlaces.
+    El cursor va en la query del `href` y se reenvía tal cual (el nombre lo pone el endpoint: `next`,
+    `page`...). El `href` lleva el host del tenant: nunca se imprime.
+    """
+    datos: object
+    enlaces: object = None
+    if isinstance(resp, list):
+        datos = resp
+    elif isinstance(resp, dict):
+        datos, enlaces = resp.get("data") or [], resp.get("links")
+    else:
+        raise BridgeError(f"respuesta sin datos válidos de {path}")
+    if not isinstance(datos, list):
+        raise BridgeError(f"respuesta sin datos válidos de {path}")
+    siguiente = enlaces.get("next") if isinstance(enlaces, dict) else None
+    href = siguiente.get("href") if isinstance(siguiente, dict) else None
+    cursor = dict(parse_qsl(urlsplit(href).query)) if isinstance(href, str) else {}
+    return datos, cursor or None
+
+
+def _ref(it: dict[str, Any]) -> FlowRef | None:
+    """Referencia de un item de `v1/items` (None si no tiene id de app)."""
+    app_id = (it.get("resourceAttributes") or {}).get("id") or it.get("resourceId")
+    if not app_id:
+        return None
+    return FlowRef(it.get("name") or "", app_id, it.get("spaceId") or "")
+
+
 class Remote:
     def __init__(self, bridge: Bridge):
         self._b = bridge
@@ -77,37 +114,95 @@ class Remote:
             raise BridgeError(f"respuesta inesperada de {path}: `{key}` no es texto")
         return valor
 
+    def _recorre(self, path: str, query: dict[str, str | int], max_pages: int = MAX_PAGES) -> list[dict[str, Any]]:
+        """Todos los elementos de un listado paginado por `links.next`, hasta `max_pages` páginas."""
+        pedido: dict[str, str | int] = {"limit": PAGE_SIZE, **query}
+        todos: list[dict[str, Any]] = []
+        for _ in range(max_pages):
+            datos, cursor = _pagina(self._b.get(path, pedido), path)
+            todos.extend(datos)
+            if cursor is None:
+                return todos
+            pedido = {**query, "limit": PAGE_SIZE, **cursor}
+        print(f"listado cortado en {len(todos)}", file=sys.stderr)
+        return todos
+
+    def items(self, query: dict[str, str | int], max_pages: int = MAX_PAGES) -> list[dict[str, Any]]:
+        """Items de `v1/items` que cumplen la consulta (todas las páginas, con tope)."""
+        return self._recorre("v1/items", query, max_pages)
+
+    def spaces(self) -> list[dict[str, str]]:
+        """Espacios visibles para el usuario, como `{id, name, type}`."""
+        return [{"id": str(e.get("id") or ""), "name": str(e.get("name") or ""), "type": str(e.get("type") or "")}
+                for e in self._recorre("v1/spaces", {})]
+
+    def space_id(self, ref: str) -> str:
+        """Id de un espacio dado por id, por nombre exacto o vacío (sandbox)."""
+        if not ref:
+            return SANDBOX_SPACE_ID
+        if _ID_ESPACIO.fullmatch(ref):
+            return ref
+        for espacio in self.spaces():
+            if espacio["name"] == ref:
+                return espacio["id"]
+        raise BridgeError(f"no existe el espacio `{ref}`")
+
     def list_dataflows(self, space_id: str | None = None) -> list[FlowRef]:
-        resp = self._b.get("v1/items", {"resourceType": "app", "limit": LIST_LIMIT})
-        items = (resp.get("data") or []) if isinstance(resp, dict) else (resp or [])
-        if len(items) >= LIST_LIMIT:
-            print(f"posible listado truncado: {len(items)} items", file=sys.stderr)
-        refs = []
-        for it in items:
-            app_id = (it.get("resourceAttributes") or {}).get("id") or it.get("resourceId")
-            if it.get("resourceSubType") != "dataflow-prep" or not app_id:
+        consulta: dict[str, str | int] = {"resourceType": "app"}
+        if space_id is not None:
+            consulta["spaceId"] = space_id
+        refs: list[FlowRef] = []
+        for it in self.items(consulta):
+            ref = _ref(it)
+            if it.get("resourceSubType") != DATAFLOW_SUBTYPE or ref is None:
                 continue
-            refs.append(FlowRef(it.get("name") or "", app_id, it.get("spaceId") or ""))
-        return [r for r in refs if space_id is None or r.space_id == space_id]
+            if space_id is None or ref.space_id == space_id:  # el filtro del servidor puede ignorarse
+                refs.append(ref)
+        return refs
 
     def find(self, name: str) -> FlowRef:
-        """Busca un flujo por nombre exacto sin depender del listado general.
+        """Flujo por nombre exacto."""
+        return self._find(name, DATAFLOW_SUBTYPE)
 
-        `v1/items` se trunca (el tenant tiene mas de 100 apps), asi que primero se filtra por `name`,
-        que es lo que hace la propia interfaz, y solo si no aparece se recorre el listado.
-        """
-        resp = self._b.get("v1/items", {"resourceType": "app", "limit": 20, "name": name})
-        items = (resp.get("data") or []) if isinstance(resp, dict) else (resp or [])
-        for it in items:
-            if it.get("name") != name or it.get("resourceSubType") != "dataflow-prep":
-                continue
-            app_id = (it.get("resourceAttributes") or {}).get("id") or it.get("resourceId")
-            if app_id:
-                return FlowRef(name, app_id, it.get("spaceId") or "")
-        for ref in self.list_dataflows():
-            if ref.name == name:
-                return ref
-        raise BridgeError(f"no existe un flujo `{name}`")
+    def find_app(self, name: str) -> FlowRef:
+        """App por nombre exacto (de script o de flujo)."""
+        return self._find(name, None)
+
+    def _find(self, name: str, subtype: str | None) -> FlowRef:
+        """Filtra por nombre en el servidor y, si no aparece, recorre todas las apps."""
+        consultas: tuple[dict[str, str | int], ...] = ({"resourceType": "app", "name": name}, {"resourceType": "app"})
+        for consulta in consultas:
+            for it in self.items(consulta):
+                if it.get("name") != name or (subtype is not None and it.get("resourceSubType") != subtype):
+                    continue
+                ref = _ref(it)
+                if ref is not None:
+                    return ref
+        raise BridgeError(f"no existe {'un flujo' if subtype else 'una app'} `{name}`")
+
+    def connections(self, space_id: str | None) -> list[dict[str, Any]]:
+        """Conexiones de datos, paginadas. Sin `extended`: no se piden los detalles de credenciales."""
+        consulta: dict[str, str | int] = {}
+        if space_id:
+            consulta["spaceId"] = space_id
+        return self._recorre("v1/data-connections", consulta)
+
+    def datafiles_connection(self, space_id: str) -> str:
+        """Id de la conexión `DataFiles` del espacio."""
+        for conn in self.connections(space_id):
+            if (conn.get("qName") or conn.get("name")) == "DataFiles":
+                return _check(conn["id"])
+        raise BridgeError("no se encontró la conexión DataFiles")
+
+    def create_app(self, name: str, space_id: str) -> str:
+        """App de Qlik script vacía en el espacio; devuelve su id."""
+        policy.check(name, space_id, "la app")
+        creada = self._b.post("v1/apps", {"attributes": {"name": name, "spaceId": space_id}})
+        attrs = creada.get("attributes") if isinstance(creada, dict) else None
+        app_id = attrs.get("id") if isinstance(attrs, dict) else None
+        if not isinstance(app_id, str) or not app_id:
+            raise BridgeError("respuesta sin id al crear la app")
+        return _check(app_id)
 
     def dataflow_id(self, app_id: str) -> str:
         return self._get_str(f"v1/dataflow-apps/{_check(app_id)}", "dataflowId")
@@ -202,19 +297,19 @@ class Remote:
     def script_of(self, app_id: str) -> str:
         return self._get_str(f"v1/apps/{_check(app_id)}/scripts/current", "script")
 
-    def clone(self, base_app_id: str, name: str) -> Clone:
+    def clone(self, base_app_id: str, name: str, space_id: str = SANDBOX_SPACE_ID) -> Clone:
+        policy.check(name, space_id, "el flujo")
         resp = self._b.post(f"v1/dataflow-apps/{_check(base_app_id)}/actions/copy",
-                            {"name": name, "usage": "DATAFLOW_PREP", "spaceId": SANDBOX_SPACE_ID})
+                            {"name": name, "usage": "DATAFLOW_PREP", "spaceId": space_id})
         if not isinstance(resp, dict) or "id" not in resp or "dataflowId" not in resp:
             raise BridgeError("respuesta sin datos válidos de la copia")
         return Clone(_check(resp["id"]), _check(resp["dataflowId"]), name)
 
-    def create(self, name: str) -> Clone:
+    def create(self, name: str, space_id: str = SANDBOX_SPACE_ID) -> Clone:
         """Flujo nuevo y vacio (no es una copia): la app nace con su dataflow y sin nodos."""
-        if not _is_emu({"name": name, "spaceId": SANDBOX_SPACE_ID}):
-            raise SafetyError(f"'{name}' no es un nombre emu_ para crear un flujo")
+        policy.check(name, space_id, "el flujo")
         resp = self._b.post("v1/dataflow-apps", {"name": name, "usage": "DATAFLOW_PREP",
-                                                 "spaceId": SANDBOX_SPACE_ID})
+                                                 "spaceId": space_id})
         if not isinstance(resp, dict) or "dataflowId" not in resp:
             raise BridgeError("respuesta sin dataflowId al crear el flujo")
         app_id = ((resp.get("details") or {}).get("attributes") or {}).get("id") or resp.get("id")
@@ -258,25 +353,16 @@ class Remote:
     def discard(self, app_id: str) -> None:
         self._b.delete(f"v1/apps/{_check(app_id)}")
 
-    def _datafiles_conn_id(self) -> str:
-        conns = self._b.get("v1/data-connections", {"spaceId": SANDBOX_SPACE_ID, "limit": 50})
-        if not isinstance(conns, list):
-            raise BridgeError("respuesta sin datos válidos de conexiones")
-        datafiles = [c for c in conns if (c.get("qName") or c.get("name")) == "DataFiles"]
-        if not datafiles:
-            raise BridgeError("no se encontró la conexión DataFiles")
-        return _check(datafiles[0]["id"])
+    def _datafiles_conn_id(self, space_id: str = SANDBOX_SPACE_ID) -> str:
+        return self.datafiles_connection(space_id)
 
     def list_emu(self) -> tuple[list[FlowRef], list[str]]:
         """Apps y archivos `emu_*` del espacio permitido; nada de otros espacios.
 
         No usa `list_dataflows`: tambien hay que borrar apps `emu_*` que no son de flujo.
         """
-        resp = self._b.get("v1/items", {"resourceType": "app", "limit": LIST_LIMIT})
-        items = (resp.get("data") or []) if isinstance(resp, dict) else (resp or [])
-        if len(items) >= LIST_LIMIT:
-            print(f"posible listado truncado: {len(items)} items", file=sys.stderr)
         flows = []
+        items = self.items({"resourceType": "app"})
         for it in items:
             app_id = (it.get("resourceAttributes") or {}).get("id") or it.get("resourceId")
             if app_id and it.get("spaceId") == SANDBOX_SPACE_ID and str(it.get("name", "")).startswith(PREFIX):

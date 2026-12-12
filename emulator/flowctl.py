@@ -20,7 +20,8 @@ import urllib.parse
 import uuid
 from typing import Any, cast
 
-from .bridge import PREFIX, ROOT, SANDBOX_SPACE_ID, valid_id
+from . import jsonio, policy
+from .bridge import ROOT, valid_id
 
 SESSION = os.environ.get("DFEMU_BROWSER_SESSION", "chrome")
 BACKUPS = os.path.join(ROOT, "out", "backups")
@@ -229,8 +230,7 @@ def capture(action: str, only: str = "", out: str = "") -> str:
 def _allowed_names() -> set:
     """Nombres extra autorizados por el usuario en dfemu.local.json (ignorado por git): `allow_flows`."""
     try:
-        with open(os.path.join(ROOT, "dfemu.local.json"), encoding="utf-8") as f:
-            return set(json.load(f).get("allow_flows", []))
+        return set(jsonio.read_object(os.path.join(ROOT, "dfemu.local.json")).get("allow_flows", []))
     except (OSError, ValueError):
         return set()
 
@@ -241,8 +241,9 @@ def check_writable(df: dict) -> None:
         return
     app = (valid_id(aid := (df.get("context") or {}).get("dataAppId", "")) and call("GET", f"v1/apps/{aid}")) or {}
     attrs = app.get("attributes") or {}
-    if not (str(attrs.get("name", "")).startswith(PREFIX) and attrs.get("spaceId") == SANDBOX_SPACE_ID):
-        raise FlowError(f"'{name}' no se puede escribir: no es emu_* del espacio de pruebas ni esta en allow_flows de dfemu.local.json")
+    if not policy.load().writable(attrs.get("name"), attrs.get("spaceId")):
+        raise FlowError(f"'{name}' no se puede escribir: su nombre o su espacio no están en la política de escritura "
+                        "(write_spaces/write_prefixes de dfemu.local.json) ni en allow_flows")
 
 
 # --- operaciones sobre el grafo (puras) -------------------------------------------------------
@@ -277,10 +278,12 @@ def _ref_handle(g: dict, ref: str) -> dict:
     return h
 
 
-def add_node(g: dict, ctype: str, after: str, label: str, cfg: dict, feeds: dict | None = None) -> dict:
+def add_node(g: dict, ctype: str, after: str, label: str, cfg: dict,
+             feeds: dict[str, str | list[str]] | None = None) -> dict:
     """Inserta un procesador tras `after`: todo lo que colgaba de su salida DEFAULT pasa a colgar del nuevo.
 
-    `feeds` conecta entradas extra por tipo de puerto: {"LOOKUP": "filtro:REJECT"}. Las que el servidor
+    `feeds` conecta entradas extra por tipo de puerto: {"LOOKUP": "filtro:REJECT"}. Una lista conecta cada
+    referencia al siguiente puerto libre de ese tipo, en orden ({"OPTIONAL": ["a", "b"]}). Las que el servidor
     exige (REQ_IN) y queden al aire se rechazan aqui, para no subir un grafo que el tenant marca INVALID
     con NODE_TOPOLOGY_NOT_FULFILLED.
     """
@@ -310,10 +313,12 @@ def add_node(g: dict, ctype: str, after: str, label: str, cfg: dict, feeds: dict
         e.update(_edge(g, e["sourceHandle"], e["targetHandle"]))
     g["edges"].append(_edge(g, out["id"], h_in))
     for port, ref in (feeds or {}).items():
-        th = _handle(nuevo, "incoming", port)
-        if not th:
-            raise FlowError(f"'{label}' no tiene entrada {port}; sus entradas son {[h['type'] for h in ins]}")
-        g["edges"].append(_edge(g, _ref_handle(g, ref)["id"], th["id"]))
+        refs = [ref] if isinstance(ref, str) else ref
+        libres = [h for h in ins if h["type"] == port and h["id"] != h_in]
+        if len(libres) < len(refs):
+            raise FlowError(f"'{label}' tiene {len(libres)} entradas {port}; pediste {len(refs)}")
+        for th, r in zip(libres[:len(refs)], refs, strict=True):
+            g["edges"].append(_edge(g, _ref_handle(g, r)["id"], th["id"]))
     al_aire = [p for p in REQ_IN.get(ctype, [])
                if (h := _handle(nuevo, "incoming", p)) and not any(e["targetHandle"] == h["id"] for e in g["edges"])]
     if al_aire:  # el servidor lo marca NODE_TOPOLOGY_NOT_FULFILLED, asi que se dice antes de subirlo

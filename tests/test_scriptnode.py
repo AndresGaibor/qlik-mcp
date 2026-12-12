@@ -88,7 +88,7 @@ def test_the_script_node_must_hang_directly_from_the_source(tmp_path):
         scriptnode.push_script_node(r, BASE, "fuente", "Mi script", SCRIPT, "emu_salida")
 
 
-def test_the_target_name_must_be_an_emu_name(tmp_path):
+def test_the_target_name_must_use_an_allowed_prefix(tmp_path):
     r, _ = remote(graph(), tmp_path)
     with pytest.raises(UnsupportedGraph, match="emu_"):
         scriptnode.push_script_node(r, BASE, "fuente", "Mi script", SCRIPT, "salida_real")

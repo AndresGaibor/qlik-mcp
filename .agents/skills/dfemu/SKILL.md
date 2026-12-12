@@ -77,12 +77,16 @@ añade el caso a la batería.
 ## Servidor MCP (`dfemu mcp`)
 
 - Registro en Claude Code: `claude mcp add dfemu -- python -m emulator.cli mcp`. Catálogo: `docs/MCP.md`.
-- Riesgos: `read` libre; `write` con `DFEMU_MCP_ALLOW_WRITE=0` para apagarlo; `execute` exige `confirm: true`;
-  `destructive` bloqueado salvo `DFEMU_MCP_ALLOW_DESTRUCTIVE=1` **y** `confirm: true`.
-- Toda escritura se limita a nombres `emu_*` y cada llamada queda en `.dfemu-mcp/audit.jsonl` (sin argumentos).
-- Empieza por `dfemu_guide` (modos `overview`, `dataflow`, `script`, `automate`, `docs`, `battery`).
-- Publica también recursos (`dfemu://docs/hallazgos`, `dfemu://skill/dfemu`...) y prompts (`crear-dataflow`,
-  `medir-processor`, `capturar-interfaz`, `recargar-app`): úsalos antes de inventar una secuencia.
+- Riesgos: `read` y `local` libres; `write` con `DFEMU_MCP_ALLOW_WRITE=0` para apagarlo; `execute` exige `confirm: true`;
+  `destructive` bloqueado salvo `DFEMU_MCP_ALLOW_DESTRUCTIVE=1` **y** `confirm: true`; `ui` exige
+  `DFEMU_MCP_ALLOW_UI=1` y Chrome atado con `playwright-cli`.
+- Toda escritura se limita a espacios/prefijos permitidos por `dfemu.local.json` (por defecto sandbox + `emu_`) y cada
+  llamada queda en `.dfemu-mcp/audit.jsonl` (sin argumentos). Las conexiones nunca se crean desde el MCP.
+- Empieza por `dfemu_knowledge_search`, `dfemu_guide` y `dfemu_inventory`; después usa la herramienta de área.
+- Publica recursos (`dfemu://docs/hallazgos`, `dfemu://skill/dfemu`, `dfemu://skill/qlik-cloud-mcp`,
+  `dfemu://skill/qlik-aprendido`, `dfemu://knowledge/local`) y prompts (`crear-dataflow`, `recargar-app`,
+  `crear-en-lote`, `usar-conexion`, `descargar-archivo`, `script-en-dataflow`, `cerrar-sesion`): úsalos antes de inventar
+  una secuencia.
 - Las herramientas largas emiten `notifications/progress` si el cliente manda `_meta.progressToken`.
 
 ## Antes de dar algo por bueno

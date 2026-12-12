@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import __version__, bridge, redact
+from . import __version__, bridge, policy, redact
 
 OK, FALTA, AVISO = "ok", "falta", "aviso"
 _PLACEHOLDER_SPACE = "000000000000000000000000"
@@ -122,6 +122,17 @@ def check_escritura(root: Path) -> Resultado:
     return Resultado("escritura", OK, "out/ escribible (ahí van los backups y la auditoría)")
 
 
+def check_politica(root: Path) -> Resultado:
+    """Qué espacios y prefijos puede escribir dfemu (dfemu.local.json). Sin host ni ids de espacio."""
+    config = str(root / "dfemu.local.json")
+    pol = policy.load(config)
+    ignoradas = policy.avisos(config)
+    if ignoradas:
+        return Resultado("escritura-tenant", AVISO, pol.describe(),
+                         arreglo=f"{len(ignoradas)} entrada(s) de write_spaces/write_prefixes ignoradas: revisa dfemu.local.json")
+    return Resultado("escritura-tenant", OK, pol.describe())
+
+
 def check_navegador(env: dict[str, str] | None = None) -> Resultado:
     """`dfemu ui` y `flow` necesitan playwright-cli y una sesión atada al Chrome del usuario."""
     env = dict(os.environ if env is None else env)
@@ -150,7 +161,7 @@ def run(online: bool = False, root: Path | None = None, env: dict[str, str] | No
     """Imprime el informe y devuelve 0 si no falta nada obligatorio (los avisos no fallan)."""
     root = Path(root) if root else Path(bridge.ROOT)
     resultados = [check_python(), check_paquete(), check_qlik(runner), check_contexto(runner),
-                  *check_config(env), check_datos(root), check_escritura(root),
+                  *check_config(env), check_datos(root), check_escritura(root), check_politica(root),
                   check_navegador(env)]
     if online:
         resultados.append(check_tenant())

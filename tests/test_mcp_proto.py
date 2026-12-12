@@ -70,7 +70,7 @@ def test_prompts_list_y_get(tmp_path):
     out = s.handle({"jsonrpc": "2.0", "id": 7, "method": "prompts/get",
                     "params": {"name": "crear-dataflow", "arguments": {"objetivo": "filtrar ventas"}}})
     texto = out["result"]["messages"][0]["content"]["text"]
-    assert "filtrar ventas" in texto and "dfemu_flow_clone" in texto and "dfemu_flow_reload" in texto
+    assert "filtrar ventas" in texto and "dfemu_flow_clone" in texto and "dfemu_app_reload" in texto
 
 
 def test_prompts_dicen_la_verdad_sobre_lo_que_no_se_puede_por_api(tmp_path):
@@ -180,3 +180,31 @@ def test_docs_check_usa_el_script_y_resume(tmp_path, monkeypatch):
 def test_compare_exige_confirmacion(tmp_path):
     resp = srv(tmp_path).call("dfemu_compare", {"file": "samples/fundamentos_filtro_basico.dfw"})
     assert resp["isError"] and "confirm=true" in resp["content"][0]["text"]
+
+
+def test_ask_user_usa_elicitacion_y_conserva_un_ping(tmp_path):
+    s = srv(tmp_path)
+    entrada = "\n".join([
+        json.dumps({"jsonrpc": "2.0", "id": 20, "method": "initialize",
+                    "params": {"capabilities": {"elicitation": {}}}}),
+        json.dumps({"jsonrpc": "2.0", "id": 22, "method": "tools/call",
+                    "params": {"name": "dfemu_ask_user",
+                               "arguments": {"question": "¿Continuo?", "options": ["sí", "no"]}}}),
+        json.dumps({"jsonrpc": "2.0", "method": "ping", "id": 21}),
+        json.dumps({"jsonrpc": "2.0", "id": "dfemu-1",
+                    "result": {"action": "accept", "content": {"respuesta": "sí"}}}),
+    ]) + "\n"
+    salida = io.StringIO()
+    s.serve(stdin=io.StringIO(entrada), stdout=salida)
+    mensajes = [json.loads(line) for line in salida.getvalue().splitlines()]
+    elicita = next(m for m in mensajes if m.get("method") == "elicitation/create")
+    assert elicita["params"]["message"] == "¿Continuo?"
+    assert elicita["params"]["requestedSchema"]["properties"]["respuesta"]["type"] == "string"
+    assert next(m for m in mensajes if m.get("id") == 22)["result"]["content"][0]["text"] == "respuesta del usuario: sí"
+    assert next(m for m in mensajes if m.get("id") == 21)["result"] == {}
+
+
+def test_ask_user_sin_capacidad_devuelve_accion_del_usuario(tmp_path):
+    resp = srv(tmp_path).call("dfemu_ask_user", {"question": "¿Continuo?"})
+    assert "isError" not in resp
+    assert "ACCION DEL USUARIO NECESARIA" in resp["content"][0]["text"]

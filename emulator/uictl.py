@@ -8,12 +8,18 @@ Detalle y trampas medidas: docs/banco-de-pruebas/04-control-de-chrome.md.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 
 from . import flowctl
+from .bridge import Bridge, BridgeError, valid_id
 from .console import utf8
+
+EDITOR_PATH = ""
+MUTATING = frozenset({"fill", "click", "steps", "apply", "cancel", "rename", "move", "connect", "unlink",
+                      "dataset", "add", "undo", "redo", "layout", "rm"})
 
 # Utilidades dentro de la pagina. `ref` de un nodo: prefijo de su id o su etiqueta exacta.
 _PRE = r"""
@@ -348,7 +354,7 @@ def run(a: argparse.Namespace) -> str:
     raise flowctl.FlowError(f"accion desconocida: {act}")
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="dfemu ui", description="Control del editor abierto en Chrome (no recarga la pagina)")
     sub = ap.add_subparsers(dest="action", required=True)
     sub.add_parser("state", help="estado, nodos con su posicion y aristas")
@@ -371,32 +377,60 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("steps", help="ruta del JSON o la lista en linea")
     s = sub.add_parser("options", help="opciones de una lista desplegable del panel")
     s.add_argument("label")
-    sub.add_parser("apply", help="pulsa Aplicar en el panel"), sub.add_parser("cancel", help="pulsa Cancelar")
+    sub.add_parser("apply", help="pulsa Aplicar en el panel")
+    sub.add_parser("cancel", help="pulsa Cancelar")
     s = sub.add_parser("rename", help="cambia el titulo de un nodo")
     s.add_argument("node"), s.add_argument("text")
     s = sub.add_parser("move", help="arrastra un nodo dx,dy pixeles")
     s.add_argument("node"), s.add_argument("dx", type=int), s.add_argument("dy", type=int)
     s = sub.add_parser("connect", help="une dos nodos arrastrando entre sus puertos")
     s.add_argument("flow"), s.add_argument("src"), s.add_argument("dst")
-    s.add_argument("--out", default="DEFAULT", help="puerto de salida (DEFAULT, REJECT, OPTIONAL_1...)"), s.add_argument("--to", default="DEFAULT", help="puerto de entrada (DEFAULT, LOOKUP, OPTIONAL)")
+    s.add_argument("--out", default="DEFAULT", help="puerto de salida (DEFAULT, REJECT, OPTIONAL_1...)")
+    s.add_argument("--to", default="DEFAULT", help="puerto de entrada (DEFAULT, LOOKUP, OPTIONAL)")
     s.add_argument("--nth", type=int, default=0, help="con varios puertos del mismo tipo, el n-esimo")
     s = sub.add_parser("unlink", help="borra la arista entre dos nodos (prefijos de id de 8 caracteres)")
     s.add_argument("src"), s.add_argument("dst")
     s = sub.add_parser("dataset", help="carga un dataset del catalogo como fuente (abre el catalogo y confirma)")
     s.add_argument("dataset", help="nombre del dataset, p. ej. cuentas.csv")
     s.add_argument("--palette", default="Conjuntos de datos", help="fila de la paleta (por omision, Conjuntos de datos)")
-    s.add_argument("--tab", default="Fuentes"), s.add_argument("--x", type=int, default=420), s.add_argument("--y", type=int, default=260)
+    s.add_argument("--tab", default="Fuentes")
+    s.add_argument("--x", type=int, default=420), s.add_argument("--y", type=int, default=260)
     s = sub.add_parser("add", help="arrastra un procesador de la paleta a una arista (--on ORIGEN) o a un punto (--x --y)")
-    s.add_argument("palette", help="nombre en la paleta, p. ej. Ordenar"), s.add_argument("--on", help="prefijo del id del nodo origen de la arista")
+    s.add_argument("palette", help="nombre en la paleta, p. ej. Ordenar")
+    s.add_argument("--on", help="prefijo del id del nodo origen de la arista")
     s.add_argument("--x", type=int, default=700), s.add_argument("--y", type=int, default=420)
     s.add_argument("--tab", default="Procesadores", help="pestana de la paleta: Fuentes, Procesadores o Destinos")
     for n, h in (("undo", "boton Deshacer"), ("redo", "boton Rehacer"), ("layout", "Organizar el flujo"), ("fit", "Ajuste de zoom")):
         sub.add_parser(n, help=h)
     s = sub.add_parser("script", help="script de Qlik que genera el flujo hasta un nodo (vista previa del script)")
     s.add_argument("node", nargs="?", help="nodo a seleccionar antes (por omision, el seleccionado)")
+    return ap
+
+
+def current_app(bridge: Bridge) -> str:
+    """Devuelve la app del flujo que está abierto en la pestaña de Qlik Cloud."""
+    pathname = str(flowctl.run_js("async page => { const p = page.context().pages().find(x => /qlikcloud\\.com/.test(x.url()));"
+                                  " return p ? new URL(p.url()).pathname : ''; }") or "")
+    match = re.search(r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24})",
+                      pathname, re.IGNORECASE)
+    if not match:
+        raise flowctl.FlowError("no hay un flujo abierto en la pestaña de Qlik Cloud")
+    object_id = match.group(0)
+    try:
+        bridge.get(f"v1/dataflow-apps/{object_id}")
+        return object_id
+    except BridgeError:
+        dataflow = bridge.get(f"v1/dataflows/{object_id}") or {}
+        app_id = (dataflow.get("context") or {}).get("dataAppId")
+        if not valid_id(app_id):
+            raise flowctl.FlowError("no se pudo resolver la app del flujo abierto") from None
+        return str(app_id)
+
+
+def main(argv: list[str] | None = None) -> int:
     utf8()
     try:
-        print(run(ap.parse_args(argv)))
+        print(run(build_parser().parse_args(argv)))
     except flowctl.FlowError as e:
         sys.exit(f"error: {e}")
     return 0

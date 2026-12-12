@@ -15,6 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from emulator import mcp  # noqa: E402
+from emulator.bridge import SANDBOX_SPACE_ID  # noqa: E402
 
 APP = "a" * 24
 DF = "c" * 24
@@ -52,6 +53,9 @@ class Remoto:
                 return f
         raise mcp.Failed(f"no existe un flujo `{name}`")
 
+    def find_app(self, name):
+        return self.find(name)
+
     def pull(self, app_id):
         nombre = next((f.name for f in self.flows if f.app_id == app_id), "emu_uno")
         return {"dataflow": {"graph": self.graph, "name": nombre}}
@@ -59,8 +63,18 @@ class Remoto:
 
 def tools(**kw):
     remoto = Remoto(**kw)
+
+    class BridgeStub:
+        def get(self, path):
+            if path.endswith("b" * 24):
+                raise mcp.Failed(f"no existe un flujo con id `{path.rsplit('/', 1)[-1]}`")
+            return {"attributes": {"name": "emu_uno", "spaceId": SANDBOX_SPACE_ID}}
+
+        def app_writable(self, _app_id):
+            return True
+
     return mcp.Tools(root=ROOT, remote_factory=lambda apply: remoto,
-                     bridge_factory=lambda apply: object()), remoto
+                     bridge_factory=lambda apply: BridgeStub()), remoto
 
 
 def test_status_cuenta_flujos_archivos_y_automatizaciones(monkeypatch):
@@ -89,7 +103,7 @@ def test_flow_por_id_con_guiones_no_depende_del_listado():
     t, remoto = tools(flows=[])
     remoto.pull = lambda app_id: {"dataflow": {"name": "fundamentos"}, "dataflowId": "f" * 24}
     ref = t._flow("5180e677-3d17-49d9-9cba-c1c9ccf9ae41")
-    assert ref.name == "fundamentos"
+    assert ref.name == "emu_uno"
     assert ref.app_id == "5180e677-3d17-49d9-9cba-c1c9ccf9ae41"
 
 
@@ -125,11 +139,11 @@ def test_automation_set_enabled_y_runs(monkeypatch):
     assert "r1 COMPLETED 2026-01-01" in t.automation_runs("x")
 
 
-def test_flow_reload_resume_el_resultado(monkeypatch):
+def test_app_reload_resume_el_resultado(monkeypatch):
     t, _ = tools(flows=[Ref("emu_uno")])
     monkeypatch.setattr("emulator.reload.run", lambda b, app, **k: {"ok": True})
     monkeypatch.setattr("emulator.reload.summary", lambda r: "recarga OK")
-    assert t.flow_reload("emu_uno") == "emu_uno: recarga OK"
+    assert t.app_reload("emu_uno") == "emu_uno: recarga OK"
 
 
 def test_task_list_sin_tareas_y_task_delete(monkeypatch):
@@ -168,7 +182,7 @@ def test_flow_delete_y_automation_delete(monkeypatch):
     monkeypatch.setattr(remoto, "discard", lambda app_id: None, raising=False)
     assert "flujo borrado" in t.flow_delete("emu_uno")
 
-    monkeypatch.setattr("emulator.automate.show", lambda b, i: {"name": "emu_auto"})
+    monkeypatch.setattr("emulator.automate.show", lambda b, i: {"name": "emu_auto", "spaceId": SANDBOX_SPACE_ID})
     monkeypatch.setattr("emulator.automate.rm", lambda b, i: None)
     assert "automatizacion borrada" in t.automation_delete("x")
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / ".agents" / "skills" / "dfemu" / "SKILL.md"
+SKILLS = sorted(ROOT.joinpath(".agents", "skills").glob("*/SKILL.md"))
 
 
 def frontmatter(path: Path) -> dict:
@@ -29,6 +30,24 @@ def test_la_skill_tiene_frontmatter_valido():
     assert re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", meta["name"]) and meta["name"] == SKILL.parent.name
     assert 1 <= len(meta["description"]) <= 1024
     assert "dfemu" in meta["description"].lower()
+
+
+def test_todas_las_skills_tienen_frontmatter_y_nombre_coherente():
+    assert SKILLS
+    for path in SKILLS:
+        meta = frontmatter(path)
+        assert re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", meta["name"])
+        assert meta["name"] == path.parent.name
+        assert 1 <= len(meta["description"]) <= 1024
+
+
+def test_las_skills_del_mcp_solo_mencionan_herramientas_registradas():
+    from emulator import mcp
+
+    for name in ("dfemu", "qlik-cloud-mcp"):
+        text = (ROOT / ".agents" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        for tool in set(re.findall(r"dfemu_[a-z_]+", text)):
+            assert tool in mcp.REGISTRY, tool
 
 
 def test_la_skill_cubre_los_comandos_que_documenta():

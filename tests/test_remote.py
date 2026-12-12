@@ -151,17 +151,84 @@ def test_item_without_space_is_listed_and_skipped_by_all(tmp_path, monkeypatch):
     assert list(tmp_path.glob("*.pull.json")) == []
 
 
-def _plain_items(n):
-    return [{"name": f"x{i}", "spaceId": SB, "resourceSubType": None, "resourceId": f"r{i}"} for i in range(n)]
+def _pagina_de(datos, href=None):
+    resp = {"data": datos}
+    if href:
+        resp["links"] = {"next": {"href": href}}
+    return resp
 
 
-def test_truncation_warning_at_100_items_only(tmp_path, capsys):
-    b, _ = make_bridge(routes(items=_plain_items(99)), tmp_path)
-    Remote(b).list_dataflows()
-    assert "truncado" not in capsys.readouterr().err
-    b, _ = make_bridge(routes(items=_plain_items(100)), tmp_path)
-    Remote(b).list_dataflows()
-    assert "posible listado truncado: 100 items" in capsys.readouterr().err
+def _respuestas_en_orden(paginas):
+    """Callable de ruta fake: devuelve la página n-ésima en cada petición."""
+    llamadas = []
+
+    def responde(_body):
+        llamadas.append(1)
+        return paginas[len(llamadas) - 1]
+
+    return responde
+
+
+def test_items_sigue_links_next_sin_imprimir_el_host(tmp_path, capsys):
+    paginas = [_pagina_de([{"name": "a"}], "https://tenant.example.com/api/v1/items?limit=100&next=CURSOR1"),
+               _pagina_de([{"name": "b"}])]
+    r = routes()
+    r[("GET", "v1/items")] = _respuestas_en_orden(paginas)
+    b, _ = make_bridge(r, tmp_path)
+    assert [i["name"] for i in Remote(b).items({"resourceType": "app"})] == ["a", "b"]
+    assert "tenant.example.com" not in capsys.readouterr().err
+
+
+def test_items_corta_al_tope_y_lo_dice(tmp_path, capsys):
+    r = routes()
+    r[("GET", "v1/items")] = _pagina_de([{"name": "a"}], "https://tenant.example.com/api/v1/items?next=C")
+    b, _ = make_bridge(r, tmp_path)
+    assert len(Remote(b).items({"resourceType": "app"}, max_pages=2)) == 2
+    assert "listado cortado en 2" in capsys.readouterr().err
+
+
+def test_space_id_resuelve_vacio_id_y_nombre(tmp_path):
+    espacio = "a" * 24
+    r = routes()
+    r[("GET", "v1/spaces")] = _pagina_de([{"id": espacio, "name": "Finanzas", "type": "shared"}])
+    b, _ = make_bridge(r, tmp_path)
+    remote = Remote(b)
+    assert remote.space_id("") == SB
+    assert remote.space_id(espacio) == espacio
+    assert remote.space_id("Finanzas") == espacio
+    with pytest.raises(BridgeError, match="no existe el espacio `Nope`"):
+        remote.space_id("Nope")
+
+
+def test_datafiles_connection_busca_en_todas_las_paginas(tmp_path):
+    paginas = [_pagina_de([{"id": "c1", "qName": "Otra"}], "https://tenant.example.com/api/v1/data-connections?page=2"),
+               _pagina_de([{"id": "dfid", "qName": "DataFiles"}])]
+    r = routes()
+    r[("GET", "v1/data-connections")] = _respuestas_en_orden(paginas)
+    b, _ = make_bridge(r, tmp_path)
+    assert Remote(b).datafiles_connection(SB) == "dfid"
+
+
+def test_create_app_envia_attributes_y_devuelve_id(tmp_path):
+    enviados = []
+
+    def crear(body):
+        enviados.append(body)
+        return {"attributes": {"id": "b" * 24, "name": body["attributes"]["name"]}}
+
+    r = routes()
+    r[("POST", "v1/apps")] = crear
+    b, _ = make_bridge(r, tmp_path, apply=True)
+    assert Remote(b).create_app("emu_app_nueva", SB) == "b" * 24
+    assert enviados == [{"attributes": {"name": "emu_app_nueva", "spaceId": SB}}]
+
+
+def test_create_app_fuera_de_la_politica_no_llama_al_tenant(tmp_path):
+    r = routes()
+    b, runner = make_bridge(r, tmp_path, apply=True)
+    with pytest.raises(SafetyError):
+        Remote(b).create_app("produccion_x", SB)
+    assert not [c for c in runner.calls if c[0] == "POST"]
 
 
 def test_accented_name_and_unicode_script_round_trip(tmp_path, monkeypatch):

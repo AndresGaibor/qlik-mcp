@@ -20,9 +20,10 @@ DF = "c" * 24
 
 
 class Ref:
-    def __init__(self, name: str, app_id: str = APP):
+    def __init__(self, name: str, app_id: str = APP, space_id: str = "000000000000000000000000"):
         self.name = name
         self.app_id = app_id
+        self.space_id = space_id
 
 
 def grafo() -> dict:
@@ -63,6 +64,12 @@ class Remoto:
             raise BridgeError("no existe un flujo `no_existe`")
         return Ref(self.nombre if nombre in (self.nombre, self.app) else nombre, self.app)
 
+    def find_app(self, nombre):
+        return self.find(nombre)
+
+    def space_id(self, value=""):
+        return "000000000000000000000000"
+
     def pull(self, app_id):
         self.llamadas.append("pull")
         if app_id == "e" * 24:  # app recien creada: el grafo llega vacio
@@ -75,11 +82,11 @@ class Remoto:
         self.subidos.append(graph)
         return type("Res", (), {"validity": {"status": "VALID", "nodesConstraintViolations": []}})()
 
-    def clone(self, base_app, nombre):
+    def clone(self, base_app, nombre, space_id="000000000000000000000000"):
         self.llamadas.append("clone")
         return type("Clone", (), {"app_id": "b" * 24, "dataflow_id": DF, "name": nombre})()
 
-    def create(self, nombre):
+    def create(self, nombre, space_id="000000000000000000000000"):
         self.llamadas.append("create")
         return Ref(nombre, "e" * 24)
 
@@ -117,6 +124,9 @@ class Puente:
 
     def script_get(self, app_id):
         return "LOAD 1 AS a;"
+
+    def get(self, path, query=None):
+        return {"attributes": {"name": "emu_demo", "spaceId": "000000000000000000000000"}}
 
 
 def tools(remoto=None, puentes=None):
@@ -190,7 +200,7 @@ def test_flow_add_node_traduce_el_nombre_de_la_paleta(monkeypatch):
 def test_flow_create_con_un_dataset_conecta_y_sube():
     t, remoto, _ = tools()
     salida = t.flow_create("emu_nuevo", "clientes.csv")
-    assert "creado desde cero" in salida and "VALID" in salida
+    assert "emu_nuevo:" in salida and "VALID" in salida
     assert [n["type"] for n in remoto.subidos[-1]["nodes"]].count("source") == 1
 
 
@@ -206,7 +216,7 @@ def test_flow_create_sin_datasets_no_deja_nada_creado():
     t, remoto, _ = tools()
     with pytest.raises(mcp.Failed, match="al menos un dataset"):
         t.flow_create("emu_nuevo", "  ")
-    assert remoto.descartadas == ["e" * 24]  # se creo la app: se limpia
+    assert remoto.descartadas == []  # la validacion ocurre antes de crear
 
 
 def test_flow_add_source_anade_el_nodo_y_sube():
@@ -255,8 +265,8 @@ def test_el_cerrojo_solo_rechaza_lo_que_el_servidor_rechaza():
 
 def test_script_set_exige_el_prefijo_emu():
     t, _, _ = tools(Remoto(nombre="produccion"))
-    with pytest.raises(mcp.Denied, match="debe empezar por `emu_`"):
-        t.script_set(APP, script="LOAD 1;")
+    with pytest.raises(mcp.Denied, match="no es escribible"):
+        t.script_set("produccion", script="LOAD 1;")
 
 
 def test_script_get_trunca_un_script_enorme():
@@ -317,7 +327,7 @@ def test_automation_delete_exige_el_prefijo(monkeypatch):
     llamado = []
     monkeypatch.setattr(automate, "rm", lambda b, i: llamado.append(i))
     t, _, _ = tools()
-    with pytest.raises(mcp.Denied, match="debe empezar por `emu_`"):
+    with pytest.raises(mcp.Denied, match="no es escribible"):
         t.automation_delete("x")
     assert llamado == []
 
