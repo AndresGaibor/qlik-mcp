@@ -28,7 +28,7 @@ Formato de cada viñeta: `- **titulo** (kind, visto N veces[, arregla <firma>]):
 
 
 ## automate
-- **Automate no edita el grafo de un Data Flow** (receta, visto 1 veces): El Raw API de Automate da 404 `Unknown Service` en `v1/dataflows` y `v1/dataflow-apps`. Para un flujo dinámico: cambiar el grafo con dfemu_flow_set_node y lanzar la automatización con la plantilla `dataflow_reload` (Do Reload con espera). Para un script sí funciona la plantilla `script_reload` (Set Load Script + Do Reload).
+- **Automate no edita el grafo de un Data Flow** (receta, visto 1 veces): El Raw API de Automate da 404 `Unknown Service` en `v1/dataflows` y `v1/dataflow-apps`. Para cambiar el archivo de salida de un flujo desde Automate: plantilla `dataflow_retarget` (Get Load Script → regexreplace → Set Load Script → Do Reload sobre la app del flujo; `regexreplace` solo admite patrones simples). Para cambiar nodos o expresiones: dfemu_flow_set_node y la plantilla `dataflow_reload` (Do Reload con espera). Para un script sí funciona la plantilla `script_reload` (Set Load Script + Do Reload).
 - **Do Reload espera con run_mode vacío** (receta, visto 1 veces): En el bloque Do Reload el valor por defecto (run_mode vacío) ya es «Wait for reload to complete». Una automatización que reescribe el script o un parámetro y recarga debe esperar antes de leer el resultado.
 
 

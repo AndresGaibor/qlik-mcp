@@ -20,6 +20,7 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
 | `dataflow`, `lote` | `dfemu_flow_build` con destino `DataFiles` y construcción en lote | comparado con el emulador local |
 | `auto_script` | automatización `script_reload` que reescribe el script (parámetro `tipo`) y recarga | un archivo por tipo, filas = DuckDB |
 | `auto_dataflow` | `dataflow_reload`; el grafo lo cambia `dfemu_flow_set_node` | el run termina `finished` y escribe `emu_demo_df_trx_param.csv` |
+| `auto_retarget` | `dataflow_retarget`: Get Load Script → `regexreplace` → Set Load Script → Do Reload sobre la app del Data Flow | el CSV de salida aparece con el nombre nuevo (10 filas) |
 | `impala_lectura` | `SQL SELECT ... LIMIT 1000` desde Impala y `STORE` a Parquet | 1000 filas × 6 columnas |
 | `impala_escritura` | escribir 2000 filas en Impala con INSERT por lotes de 500 | `COUNT(*)` = 2000; la guarda con `CALL` hace fallar la recarga |
 | `auto_impala` | `impala_writer`: Data Flow → archivo → Automate escribe la tabla | run `finished`; `set_params table=ventas` se rechaza sin tocar el tenant |
@@ -32,8 +33,15 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
 - **Script**: plantilla `script_reload` = Set Load Script + Do Reload. Cada `{{k}}` del script es una variable
   `p_<k>`; `dfemu_automation_set_params` solo cambia esas variables y rechaza claves o valores no previstos.
 - **Data Flow**: Automate **no** alcanza `v1/dataflows` ni `v1/dataflow-apps` (el Raw API responde 404
-  `Unknown Service`; `v1/apps/{app}` sí). El grafo lo cambia `dfemu_flow_set_node` y la plantilla
-  `dataflow_reload` solo recarga.
+  `Unknown Service`; `v1/apps/{app}` sí), pero cada Data Flow tiene una app con su script Qlik y **ese sí se
+  reescribe**: es el patrón de las automatizaciones de ELT del tenant (Get Load Script → `regexreplace` →
+  Set Load Script → Do Reload). Plantilla `dataflow_retarget` (`app`, `from_file`, `file`): cambia el archivo
+  de salida del `STORE` y recarga; medido con `emu_demo_df_trx` (la recarga `SUCCEEDED` y el CSV nuevo existe).
+  El `regexreplace` de Automate solo admite patrones simples: con grupos de captura o `(?<=...)` devuelve
+  `null` y Set Load Script falla con «Missing mandatory parameter "script"». Reemplaza toda aparición de
+  `from_file.`, así que ese nombre debe ser exclusivo del destino. Cambiar el grafo (nodos, expresiones) sigue
+  siendo `dfemu_flow_set_node`; `dataflow_reload` solo recarga. Una edición del script no es el grafo: si
+  alguien abre el flujo en el editor, el script se regenera desde el grafo.
 - **Do Reload** espera con `run_mode` vacío (valor por defecto «Wait for reload to complete»).
 - **Impala**: plantilla `impala_writer` (`dfemu_impala_script` genera el script de lectura, escritura o borrado);
   la tabla debe llevar el prefijo `emu_`, la guarda del script y `policy.check_sql` lo exigen. El writer carga el

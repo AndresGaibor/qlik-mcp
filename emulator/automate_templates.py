@@ -29,6 +29,8 @@ CONECTOR = "61a87510-c7a3-11ea-95da-0fb0c241e75c"  # Qlik Cloud Services
 ENDPOINT_SET_LOAD = "916661a0-a12b-11ed-882f-fb01a4e99b0a"  # set load script
 ENDPOINT_RAW = "72d48530-bbb0-11f0-875a-b322bf237aeb"  # raw API request
 SNIPPET_DO_RELOAD = "b5dbb7a0-e715-11ea-b2bf-43bb35adee19"  # Do reload
+SNIPPET_GET_LOAD = "8d2f7da0-5028-11eb-8889-317a6c8ea7fc"  # Get load script (medido en la automatización de Joseph)
+ENTRADA_GET_APP = "299dd6e0-7535-11eb-a1b1-8108a69d86b2"
 OP_SET_VALUE = "9814E8ED-B40E-4EA2-833B-8C4A3913879D"  # operación "Set value of { variable }"
 
 ENTRADA_SET_APP = "917b8660-a12b-11ed-873f-fd156b9f0ebb"
@@ -97,6 +99,13 @@ def set_load_script(app_ref: str, script_ref: str) -> Bloque:
                    inputs=[{"id": ENTRADA_SET_APP, "type": "string", "value": app_ref},
                            {"id": ENTRADA_SET_SCRIPT, "type": "string", "value": script_ref},
                            {"id": ENTRADA_SET_VERSION, "type": "string", "value": ""}],
+                   settings=_ajustes_conector())
+
+
+def get_load_script(app_ref: str) -> Bloque:
+    return _bloque("SnippetBlock", "GetLoadScript", "Qlik Cloud Services - Get Load Script",
+                   snippet_guid=SNIPPET_GET_LOAD, datasourcetype_guid=CONECTOR,
+                   inputs=[{"id": ENTRADA_GET_APP, "type": "string", "value": app_ref}],
                    settings=_ajustes_conector())
 
 
@@ -202,6 +211,26 @@ def dataflow_reload(params: dict[str, str]) -> list[Bloque]:
     return [*_variables_p(params), do_reload("{ $.p_app }", wait=True), output("{ $.DoReload }")]
 
 
+def dataflow_retarget(params: dict[str, str]) -> list[Bloque]:
+    """Cambia el archivo de salida de un Data Flow reescribiendo el script que genera su app y lo recarga.
+
+    Es el patrón de las automatizaciones de ELT del tenant: Get Load Script → `regexreplace` → Set Load
+    Script → Do Reload. `from_file` es el nombre actual (sin extensión) y `file` el nuevo. Medido: el
+    `regexreplace` de Automate no admite grupos ni `(?<=...)` (devuelve null), solo patrones simples.
+    Reemplaza toda aparición de `from_file.`: usa un nombre que solo tenga el destino.
+    """
+    if set(params) != {"app", "from_file", "file"}:
+        raise ValueError("`dataflow_retarget` acepta `app`, `from_file` (nombre actual sin extensión) y `file` (nuevo)")
+    for clave in ("from_file", "file"):
+        nombre = params[clave]
+        if not _TABLA.fullmatch(nombre) or not nombre.startswith(policy.load().prefixes):
+            raise SafetyError(f"`{clave}` = `{nombre}` debe empezar por un prefijo permitido y usar letras, dígitos y `_`")
+    return [*_variables_p(params), get_load_script("{ $.p_app }"),
+            variable("Script", "{regexreplace: { $.GetLoadScript.qScript }, '{ $.p_from_file }\\.', '{ $.p_file }.'}"),
+            set_load_script("{ $.p_app }", "{ $.Script }"), do_reload("{ $.p_app }", wait=True),
+            output("{ $.DoReload }")]
+
+
 def impala_writer(params: dict[str, str]) -> list[Bloque]:
     """Escribe `source` en la tabla `table` de Impala con el script de `impala.writer_script`.
 
@@ -222,7 +251,7 @@ def impala_writer(params: dict[str, str]) -> list[Bloque]:
     return script_reload({"app": params["app"], "source": params["source"], "table": params["table"]}, script)
 
 
-PLANTILLAS = ("script_reload", "dataflow_reload", "impala_writer")
+PLANTILLAS = ("script_reload", "dataflow_reload", "dataflow_retarget", "impala_writer")
 
 
 def plantilla(nombre: str, params: dict[str, str], script_template: str = "") -> list[Bloque]:
@@ -230,6 +259,8 @@ def plantilla(nombre: str, params: dict[str, str], script_template: str = "") ->
         return script_reload(params, script_template)
     if nombre == "dataflow_reload":
         return dataflow_reload(params)
+    if nombre == "dataflow_retarget":
+        return dataflow_retarget(params)
     if nombre == "impala_writer":
         return impala_writer(params)
     raise ValueError(f"plantilla desconocida: {nombre}; usa una de: {', '.join(PLANTILLAS)}")

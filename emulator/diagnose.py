@@ -109,7 +109,7 @@ KNOWN: tuple[Known, ...] = (
     Known(
         _patron(r"v1/dataflows?(-apps)?/[^\n]*(404|Unknown Service)|Unknown Service"),
         "Automate no alcanza los grafos de Data Flows: su Raw API no ve v1/dataflows ni v1/dataflow-apps",
-        "cambiar el grafo con dfemu_flow_set_node y dejar a la automatización solo la recarga (plantilla dataflow_reload)",
+        "para cambiar el archivo de salida usa la plantilla dataflow_retarget (reescribe el script de la app del flujo); para nodos usa dfemu_flow_set_node y la plantilla dataflow_reload",
         False, "",
     ),
     Known(

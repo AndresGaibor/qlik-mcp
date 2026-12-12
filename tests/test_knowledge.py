@@ -36,7 +36,7 @@ def test_record_error_deduplica_por_firma_y_cuenta(tmp_path: Path):
     assert primero["id"] == segundo["id"]
     assert segundo["count"] == 2
     assert primero["topic"] == "dataflow"
-    assert len(knowledge.search(tmp_path, "nodo")) == 1
+    assert len(knowledge.search(tmp_path, "nodo", skill_path=tmp_path / "sin_skill.md")) == 1
 
 
 def test_record_error_guarda_el_mensaje_redactado(tmp_path: Path):

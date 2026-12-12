@@ -131,7 +131,7 @@ GUIDE = {
         "- `dfemu_automation_list` lista las automatizaciones visibles (marca las escribibles).\n"
         "- antes de crear una, lee una existente con `dfemu_automation_show` y copia su forma de `workspace`.\n"
         "- `dfemu_automation_create` / `dfemu_automation_update` aceptan `workspace` como objeto o `workspace_file`.\n"
-        "- `dfemu_automation_template` crea una automatizacion desde `script_reload`, `dataflow_reload` o `impala_writer`.\n"
+        "- `dfemu_automation_template` crea una automatizacion desde `script_reload`, `dataflow_reload`, `dataflow_retarget` o `impala_writer`.\n"
         "- un run no recibe inputs: fija los parametros `p_<clave>` con `dfemu_automation_set_params` y luego `dfemu_automation_run`.\n"
         "- `dfemu_automation_copy` y `dfemu_automation_delete` solo sobre objetos escribibles.\n"
         "- `dfemu_task_schedule` programa una tarea; una tarea deshabilitada no se puede arrancar."
@@ -1532,9 +1532,9 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
     "dfemu_automation_set_enabled": ("write", "Habilita o deshabilita una automatizacion emu_.", _schema(
         {"automation": _S, "enabled": _B}, ["automation"]), "automation_set_enabled"),
     "dfemu_automation_template": ("write",
-                                  "Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_reload, impala_writer).",
+                                  "Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_reload, dataflow_retarget, impala_writer).",
                                   _schema({"template": {"type": "string",
-                                                        "enum": ["script_reload", "dataflow_reload", "impala_writer"]},
+                                                        "enum": ["script_reload", "dataflow_reload", "dataflow_retarget", "impala_writer"]},
                                            "name": _S, "space": _S, "params": {"type": "object"},
                                            "script_template": _S}, ["template", "name", "params"]),
                                   "automation_template"),

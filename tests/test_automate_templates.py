@@ -99,6 +99,29 @@ def test_impala_writer_sustituye_tabla_y_fuente_por_variables():
     assert "DROP TABLE IF EXISTS" in script
 
 
+def test_dataflow_retarget_reescribe_el_script_de_la_app_y_recarga():
+    bloques = at.plantilla("dataflow_retarget", {"app": A, "from_file": "emu_out", "file": "emu_nuevo"})
+    nombres = [b["name"] for b in bloques]
+    assert nombres.index("GetLoadScript") < nombres.index("Script") < nombres.index("DoReload")
+    formula = _valor(bloques, "Script")
+    assert "regexreplace" in formula and "{ $.GetLoadScript.qScript }" in formula
+    assert "{ $.p_from_file }" in formula and "{ $.p_file }" in formula
+    assert _valor(bloques, "p_file") == "emu_nuevo"
+
+
+@pytest.mark.parametrize("params", [{"app": A, "from_file": "emu_a", "file": "otro_b"},
+                                    {"app": A, "from_file": "ventas", "file": "emu_b"},
+                                    {"app": A, "from_file": "emu_a", "file": "emu_b'; x"}])
+def test_dataflow_retarget_rechaza_archivos_fuera_del_prefijo(params):
+    with pytest.raises(SafetyError):
+        at.plantilla("dataflow_retarget", params)
+
+
+def test_dataflow_retarget_exige_sus_tres_parametros():
+    with pytest.raises(ValueError, match="from_file"):
+        at.plantilla("dataflow_retarget", {"app": A, "file": "emu_b"})
+
+
 def test_plantilla_desconocida_falla():
     with pytest.raises(ValueError, match="plantilla desconocida"):
         at.plantilla("otra", {"app": A})

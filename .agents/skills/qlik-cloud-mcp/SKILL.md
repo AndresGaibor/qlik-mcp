@@ -31,7 +31,7 @@ Los scripts de Impala los genera `dfemu_impala_script` (modos reader, writer y d
 
 ## Automate
 
-`dfemu_automation_template` crea la automatización (`script_reload`, `dataflow_reload`, `impala_writer`) y `dfemu_automation_set_params` cambia solo sus parámetros `p_<clave>`; luego `dfemu_automation_run`. Automate reescribe el script de una app, pero **no** el grafo de un Data Flow (su Raw API no ve `v1/dataflows`): cambia el grafo con `dfemu_flow_set_node` y deja a Automate la recarga. Un run fallido trae el error del bloque y `diagnostico:`.
+`dfemu_automation_template` crea la automatización (`script_reload`, `dataflow_reload`, `dataflow_retarget`, `impala_writer`) y `dfemu_automation_set_params` cambia solo sus parámetros `p_<clave>`; luego `dfemu_automation_run`. Automate reescribe el script de una app, también el de un Data Flow (`dataflow_retarget` cambia el archivo de salida y recarga), pero **no** el grafo (su Raw API no ve `v1/dataflows`): para nodos y expresiones usa `dfemu_flow_set_node`. Un run fallido trae el error del bloque y `diagnostico:`.
 
 ## Archivos subidos
 

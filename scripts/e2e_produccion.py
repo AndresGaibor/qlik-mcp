@@ -561,6 +561,32 @@ def auto_dataflow(t: mcp.Tools, e: Escenario) -> None:
     e.paso("grafo con nuevo fileName y archivo", verificar)
 
 
+def auto_retarget(t: mcp.Tools, e: Escenario) -> None:
+    """Automate reescribe el script de la app de un Data Flow (Get/Set Load Script) y recarga."""
+    nuevo, viejo = "emu_demo_df_trx_retarget", "emu_demo_df_trx_out"
+    app = e.paso("app emu_demo_df_trx existe", lambda: str(t._flow(DF_NOMBRE).app_id))
+    e.paso("descartar automatizacion previa", lambda: descartar_automatizacion(t, "emu_prod_auto_retarget"))
+    texto = e.paso("plantilla dataflow_retarget", lambda: t.automation_template(
+        "dataflow_retarget", "emu_prod_auto_retarget", {"app": app, "from_file": viejo, "file": nuevo}))
+    auto = id_creado(texto) if texto else ""
+    e.paso("automation_run finished", lambda: correr(t, auto), reintentar=False)
+
+    def verificar() -> str:
+        res = t.file_download(file=f"{nuevo}.csv", format="csv")
+        _cols, filas = leer(ROOT / "out" / "downloads" / f"{nuevo}.csv")
+        exige(len(filas) == 10, f"{len(filas)} filas")
+        return res.splitlines()[0]
+
+    e.paso("el CSV con el nombre nuevo existe", verificar)
+
+    def restaurar() -> str:
+        cuerpo = t.script_get(DF_NOMBRE).split("\n\n", 1)[1].replace(f"{nuevo}.", f"{viejo}.")
+        return t.script_set(DF_NOMBRE, script=cuerpo)
+
+    e.paso("restaurar el script del flujo", restaurar)
+    e.paso("borrar la automatizacion", lambda: descartar_automatizacion(t, "emu_prod_auto_retarget"))
+
+
 ESPACIO_CONEXIONES = "Corp. Favorita"
 
 
@@ -787,7 +813,7 @@ def diagnostico(t: mcp.Tools, e: Escenario) -> None:
 ESCENARIOS: dict[str, Callable[[mcp.Tools, Escenario], None]] = {
     "sftp_drive": sftp_drive, "ui_off": ui_off, "diagnostico": diagnostico,
     "archivos": archivos, "script": script, "dataflow": dataflow, "lote": lote,
-    "auto_script": auto_script, "auto_dataflow": auto_dataflow, "impala_lectura": impala_lectura,
+    "auto_script": auto_script, "auto_dataflow": auto_dataflow, "auto_retarget": auto_retarget, "impala_lectura": impala_lectura,
     "impala_escritura": impala_escritura, "auto_impala": auto_impala}
 
 
