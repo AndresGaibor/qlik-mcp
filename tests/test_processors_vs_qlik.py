@@ -442,6 +442,10 @@ def calc(tmp_path, csv, expr):
     return [r[cols.index("r")] for r in out]
 
 
+def test_fabs_es_el_valor_absoluto_de_qlik(tmp_path):
+    assert calc(tmp_path, "id,n\n1,-2.5\n2,3\n", "Fabs([n])") == ["2.5", "3"]
+
+
 def test_text_functions_accept_numeric_columns_like_qlik(tmp_path):
     assert calc(tmp_path, "id,n\n1,12345\n", "SubField([n], '3', 1)") == ["12"]
     assert calc(tmp_path, "id,n\n1,12345\n", "Len([n])") == ["5"]

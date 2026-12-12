@@ -99,6 +99,20 @@ KNOWN: tuple[Known, ...] = (
         False, "",
     ),
     Known(
+        _patron(r"Resource not found\. \(Connector error: Not found\)"),
+        "ruta de un conector de archivos que no existe; en el SFTP medido la raíz del conector no es la de los "
+        "datos y la ruta correcta lleva `//upload/`",
+        "usar lib://<Espacio>:SFTP//upload/<archivo>; comprobar la carpeta real con dfemu_file_download o el "
+        "servidor, y que el archivo exista",
+        False, "",
+    ),
+    Known(
+        _patron(r"v1/dataflows?(-apps)?/[^\n]*(404|Unknown Service)|Unknown Service"),
+        "Automate no alcanza los grafos de Data Flows: su Raw API no ve v1/dataflows ni v1/dataflow-apps",
+        "cambiar el grafo con dfemu_flow_set_node y dejar a la automatización solo la recarga (plantilla dataflow_reload)",
+        False, "",
+    ),
+    Known(
         _patron(r"ODBC|Impala.*(error|failed)"),
         "la sentencia de Impala falla en el driver ODBC",
         "comprobar allowNonSelectQueries en la conexión y la sentencia en /queries del laboratorio",

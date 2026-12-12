@@ -120,6 +120,10 @@ wheel, los prueba en un entorno limpio, publica el release de GitHub con las not
 
 ## 8. Límites conocidos
 
+- Impala, SFTP y Google Drive están en otro espacio: la app `emu_*` los usa con `LIB CONNECT TO '<Espacio>:<Conexión>'` o `lib://<Espacio>:<Conexión>/...`. El SFTP exige `//upload/` en la ruta (`docs/banco-de-pruebas/08-automate.md`).
+- Lo escrito en Google Drive o en el SFTP no se puede borrar por API: usar nombres fijos con prefijo `emu_`.
+- Las herramientas de interfaz están desactivadas salvo `DFEMU_MCP_ALLOW_UI=1` (`07-limitaciones-ui.md`).
+- `DFEMU_LAB_SSH` en `dfemu.local.json` (host SSH de un laboratorio propio, opcional) permite que `scripts/e2e_produccion.py` compruebe tablas y archivos de solo lectura.
 - El emulador no ejecuta nodos `script` ni `pivot`/`map-fields` sin datos medidos: ver el handoff.
 - `dfemu compare` compara huellas (recuento, distintos, suma y primeras filas), no fila a fila.
 - La batería contra el tenant escribe y tarda: va por tandas de 6 a 12 casos.

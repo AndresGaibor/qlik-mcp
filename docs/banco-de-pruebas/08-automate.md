@@ -1,0 +1,62 @@
+# 08. Automate y campaña de extremo a extremo
+
+Medido el 2026-12-12 con `scripts/e2e_produccion.py` contra el espacio de pruebas (solo objetos `emu_*`).
+Cada escenario escribe `out/e2e/<fecha>-<escenario>.json` (pasos, estado y duración). Las conexiones de
+Impala, SFTP y Google Drive están en otro espacio ("Corp. Favorita"): en los scripts se escribe
+`<conexion Impala>`, nunca el host.
+
+```bash
+python scripts/e2e_produccion.py --escenario archivos --apply     # uno o varios --escenario
+python scripts/e2e_produccion.py --limpiar --apply                # borra los emu_prod_*
+python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
+```
+
+## Resultado por escenario
+
+| Escenario | Qué demuestra | Resultado |
+|---|---|---|
+| `archivos` | subir CSV y Parquet a DataFiles, rechazar sobrescribir, descargar como CSV o Parquet | 2000×12 y 500×12; sumas iguales a DuckDB |
+| `script` | app de script: `GROUP BY`, `ApplyMap`, `Crosstable`, `STORE` a csv/parquet/qvd | recarga `SUCCEEDED`; 3 salidas de 140 filas; un script roto da `FAILED` con diagnóstico |
+| `dataflow`, `lote` | `dfemu_flow_build` con destino `DataFiles` y construcción en lote | comparado con el emulador local |
+| `auto_script` | automatización `script_reload` que reescribe el script (parámetro `tipo`) y recarga | un archivo por tipo, filas = DuckDB |
+| `auto_dataflow` | `dataflow_reload`; el grafo lo cambia `dfemu_flow_set_node` | el run termina `finished` y escribe `emu_demo_df_trx_param.csv` |
+| `impala_lectura` | `SQL SELECT ... LIMIT 1000` desde Impala y `STORE` a Parquet | 1000 filas × 6 columnas |
+| `impala_escritura` | escribir 2000 filas en Impala con INSERT por lotes de 500 | `COUNT(*)` = 2000; la guarda con `CALL` hace fallar la recarga |
+| `auto_impala` | `impala_writer`: Data Flow → archivo → Automate escribe la tabla | run `finished`; `set_params table=ventas` se rechaza sin tocar el tenant |
+| `sftp_drive` | LOAD + STORE en SFTP, STORE + LOAD en Drive | 5000 filas por SFTP; 3 de vuelta desde Drive |
+| `ui_off` | sin `DFEMU_MCP_ALLOW_UI`: 73 herramientas, ninguna de interfaz | `pivot` bloqueado con referencia a `07-limitaciones-ui.md`; `ui state` → código 2 |
+| `diagnostico` | automatización rota (app inexistente) | run `failed` con error, debug y diagnóstico |
+
+## Lo que Automate sí y no hace
+
+- **Script**: plantilla `script_reload` = Set Load Script + Do Reload. Cada `{{k}}` del script es una variable
+  `p_<k>`; `dfemu_automation_set_params` solo cambia esas variables y rechaza claves o valores no previstos.
+- **Data Flow**: Automate **no** alcanza `v1/dataflows` ni `v1/dataflow-apps` (el Raw API responde 404
+  `Unknown Service`; `v1/apps/{app}` sí). El grafo lo cambia `dfemu_flow_set_node` y la plantilla
+  `dataflow_reload` solo recarga.
+- **Do Reload** espera con `run_mode` vacío (valor por defecto «Wait for reload to complete»).
+- **Impala**: plantilla `impala_writer` (`dfemu_impala_script` genera el script de lectura, escritura o borrado);
+  la tabla debe llevar el prefijo `emu_`, la guarda del script y `policy.check_sql` lo exigen.
+- Un run no admite entradas (`POST workflows/automations/{id}/runs` con `{"context":"api"}`): los parámetros
+  se fijan antes con `set_params`.
+- `GET .../runs/{runId}/debug` devuelve los errores del bloque; `automation_run` los añade a la respuesta.
+
+## Conectores medidos
+
+- **SFTP**: la ruta es `lib://<Espacio>:SFTP//upload/<archivo>`. Sin `//upload/` toda recarga falla con
+  `Resource not found. (Connector error: Not found)`. LOAD y STORE funcionan. El archivo escrito queda en el
+  servidor (`emu_prod_sftp.csv`) y no hay API para borrarlo.
+- **Google Drive**: `STORE` y `LOAD` con `lib://<Espacio>:<Conexion>/<idCarpeta>/<archivo>.csv`; no hay API
+  para listar ni borrar. Se usa un nombre fijo (`emu_prod_drive_probe.csv`) que se sobrescribe.
+- **Impala**: la referencia `LIB CONNECT TO '<Espacio>:<Conexion>'` desde el espacio de pruebas funciona sin
+  ampliar `write_spaces`. `default.ventas` y `default.clientes` están vacías; `default.test_automate` tiene
+  5000 filas.
+- Verificación de laboratorio (solo lectura, con `DFEMU_LAB_SSH` en `dfemu.local.json`): `/catalog?json` lista
+  las tablas y `/queries?json` los `INSERT`. No se usa `impala-shell`.
+
+## Estado final del tenant
+
+Quedan `emu_demo_df_trx` (más `emu_demo_df_trx_out.csv` y `emu_demo_df_trx_param.csv`), `emu_demo_impala_writer`,
+`emu_demo_auto_impala_app`, las automatizaciones `emu_demo_auto_script`, `emu_demo_auto_dataflow` y
+`emu_demo_auto_impala`, y las plantillas `emu_e2e_*`. Archivos que no se pueden limpiar por API:
+`emu_prod_sftp.csv` en el SFTP y `emu_prod_drive_probe.csv` en Drive.

@@ -36,7 +36,10 @@ Todo lo que se afirma sobre Qlik se **mide** primero: los hallazgos viven en
 | Cambiar el script de una app | MCP: `dfemu_script_get`, `dfemu_script_set`, `dfemu_script_validate` |
 | Probar sin tocar el tenant | `DFEMU_MCP_APPLY=0` deja todas las escrituras del MCP en simulacro |
 | Ejecutar un .dfw en local | MCP: `dfemu_emulate` |
-| Qlik Automate | `dfemu automate ls|new|show|run|runs|enable|disable|rm` |
+| Qlik Automate | `dfemu automate ls|new|show|run|runs|enable|disable|rm`; MCP: `dfemu_automation_template` + `dfemu_automation_set_params` (`docs/banco-de-pruebas/08-automate.md`) |
+| Campaña de extremo a extremo | `python scripts/e2e_produccion.py --escenario NOMBRE --apply`; `--limpiar --apply` al terminar |
+| Impala, SFTP, Drive | MCP: `dfemu_impala_script`; SFTP con `lib://<Espacio>:SFTP//upload/...` (`08-automate.md`) |
+| Subir y bajar archivos | MCP: `dfemu_file_upload`, `dfemu_file_download` |
 | Buscar en la documentación de Qlik | `dfemu_docs_search` (MCP) o grep en `docs/` |
 
 ## Nodos que la interfaz crea a mano: qué deja la API y qué no

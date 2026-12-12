@@ -63,7 +63,10 @@ def test_add_deduplica_por_titulo_exacto_y_actualiza_el_cuerpo(tmp_path: Path):
     segunda = knowledge.add(tmp_path, "receta", "script", "Titulo", "dos")
     assert primera["id"] == segunda["id"]
     assert segunda["body"] == "dos"
-    assert len(knowledge.search(tmp_path)) == 1
+    # La skill global también contiene recetas promovidas; este test aísla el almacén local.
+    skill = tmp_path / "skill.md"
+    skill.write_text("# Qlik aprendido\n\n## script\n\n(sin entradas)\n", encoding="utf-8")
+    assert len(knowledge.search(tmp_path, skill_path=skill)) == 1
 
 
 def test_solution_devuelve_la_entrada_que_declara_fixes(tmp_path: Path):

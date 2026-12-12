@@ -9,6 +9,12 @@ if os.environ.get("DFEMU_TENANT") != "1":
     os.environ["DFEMU_BASE_APP"] = "00000000-0000-0000-0000-000000000001"
 
 
+@pytest.fixture(autouse=True)
+def _estado_mcp_aislado(tmp_path, monkeypatch):
+    """Un `Server` sin `state_dir` escribiria el conocimiento de los errores de prueba en el `.dfemu-mcp/` real."""
+    monkeypatch.setenv("DFEMU_MCP_STATE_DIR", str(tmp_path / "estado-mcp"))
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "tenant: toca el tenant real de Qlik (requiere DFEMU_TENANT=1)")
 

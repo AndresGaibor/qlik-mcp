@@ -123,7 +123,8 @@ def _per_col(ctx: Ctx, v: str, c: dict, fn: Callable[[str], str], token: str | N
 
 
 _FUNCS = {"SubField": "split_part", "Upper": "upper", "Lower": "lower", "Trim": "trim", "Len": "length", "Left": "left",
-          "Right": "right", "If": "if", "Floor": "floor", "Ceil": "ceil", "Round": "round", "Abs": "abs"}
+          "Right": "right", "If": "if", "Floor": "floor", "Ceil": "ceil", "Round": "round", "Abs": "abs",
+          "Fabs": "abs"}  # `Fabs` es la funcion de Qlik (medido 2026-12-12: la recarga con `Abs` falla en el tenant)
 
 
 _TEXT_FUNCS = ("SubField", "Upper", "Lower", "Trim", "Len", "Left", "Right")

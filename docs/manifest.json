@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-11-27T16:52:49Z",
+ "generated_at": "2026-12-12T19:30:21Z",
  "images": {
   "https://help.qlik.com/en-US/cloud-services/Content/Resources/Images/QlikIcons/analytics-search.svg": {
    "path": "_images/en-US/cloud-services/Content/Resources/Images/QlikIcons/analytics-search.svg",
@@ -1760,6 +1760,10 @@
   "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/Icons/ic_bin_outline.svg": {
    "path": "_images/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/Icons/ic_bin_outline.svg",
    "sha256": "dff01f0230f6ceb753b58393848d9e9004cb52a9f0adeea45dd751e487e865ad"
+  },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/Icons/ic_bin_outline_15x15.png": {
+   "path": "_images/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/Icons/ic_bin_outline_15x15.png",
+   "sha256": "98263c9ff6664273a78260daca745ba02e943e903b375e063b6c7ae65eabcc63"
   },
   "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/Icons/ic_bold.svg": {
    "path": "_images/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/Icons/ic_bold.svg",
@@ -3568,6 +3572,10 @@
   "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/data-product-changelog.png": {
    "path": "_images/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/data-product-changelog.png",
    "sha256": "ac1565dfb5318efca614ee36f81d280a0af8308c9c80b2ce5bd36f5243d01737"
+  },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/data-product-data-contract-overview.png": {
+   "path": "_images/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/data-product-data-contract-overview.png",
+   "sha256": "3b5006a7555f6f34fcb1c8ea396f0475c65446bc4c79ea90c6c2c103ed1bc934"
   },
   "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/data-product.png": {
    "path": "_images/en-US/cloud-services/Subsystems/Hub/Content/Resources/Images/data-product.png",
@@ -6302,6 +6310,11 @@
    "bytes": 6743,
    "path": "Admin/create-oauth-client-for-organization.md",
    "sha256": "09183c0f7b87a6587f26f3140c031c6add2e71539c6143cdc458a72778e461f5"
+  },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/Admin/create-tenant-from-subscription.htm": {
+   "bytes": 1833,
+   "path": "Admin/create-tenant-from-subscription.md",
+   "sha256": "36801b25580e7ecea5c52ca7242214f6f2a9bbf2a0e74461602819024c6e2c3f"
   },
   "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/Admin/cross-region-data-processing.htm": {
    "bytes": 19276,
@@ -9668,6 +9681,11 @@
    "path": "DataIntegration/DataProducts/Requesting-space-access.md",
    "sha256": "9c5c29026758e4f1e3253da0529c6c4f9ca1d3e10b5bafb54c2e07da2456c833"
   },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/DataIntegration/DataProducts/Viewing-data-contracts-at-data-product-level.htm": {
+   "bytes": 2971,
+   "path": "DataIntegration/DataProducts/Viewing-data-contracts-at-data-product-level.md",
+   "sha256": "04443503b01a61cb6ee9f90efbfeb0e67f9eb8226c64afc986de1cc45dd01188"
+  },
   "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/DataIntegration/DataProducts/Working-with-validation-rules.htm": {
    "bytes": 28481,
    "path": "DataIntegration/DataProducts/Working-with-validation-rules.md",
@@ -12288,6 +12306,11 @@
    "path": "DataIntegration/WebApplications/Connecting-Onfleet.md",
    "sha256": "dc9b0a0c7851e7a929bffda4af55e7be9dbca3546b3e5781ade08a6ce93aef80"
   },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/DataIntegration/WebApplications/Connecting-Oracle-Fusion-v2.htm": {
+   "bytes": 10714,
+   "path": "DataIntegration/WebApplications/Connecting-Oracle-Fusion-v2.md",
+   "sha256": "3963e83e38897c210c5e36129921db1404700e8b6a5e91806395997f7784881a"
+  },
   "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/DataIntegration/WebApplications/Connecting-Oracle-Fusion.htm": {
    "bytes": 10163,
    "path": "DataIntegration/WebApplications/Connecting-Oracle-Fusion.md",
@@ -14257,6 +14280,11 @@
    "bytes": 1445,
    "path": "QlikAnswers/KnowledgeBases/troubleshooting-knowledge-bases.md",
    "sha256": "d365ebc7f0d69d8b247295846dd02a7b994f95b4361dd9924a432950f3c49a74"
+  },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/QlikAnswers/KnowledgeBases/using-metadata-knowledge-bases.htm": {
+   "bytes": 6648,
+   "path": "QlikAnswers/KnowledgeBases/using-metadata-knowledge-bases.md",
+   "sha256": "07a2a22790b117fcf7ece1be2c45ac4d9414ff39f316713bdfc9f2b17bfdeebf"
   },
   "https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/QlikAnswers/Legacy/administering-qlik-answers-legacy.htm": {
    "bytes": 8513,
@@ -20122,6 +20150,21 @@
    "bytes": 1525,
    "path": "MS-AzureSynapse/MS-AzureSynapse-connector.md",
    "sha256": "17fd1ef348c0b031747d1b6abeedfba911a70e1f0f6d496ccadba5c0edec3b6f"
+  },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/ODBC_Connector_help/Content/Connectors_ODBC/MS-Fabric/Create-MS-Fabric-connection.htm": {
+   "bytes": 7086,
+   "path": "MS-Fabric/Create-MS-Fabric-connection.md",
+   "sha256": "1d7111b79e8851578c45c5b53ad59c70ab2d9bf4eeda6674ec7c27398868420f"
+  },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/ODBC_Connector_help/Content/Connectors_ODBC/MS-Fabric/Load-MS-Fabric-data.htm": {
+   "bytes": 4540,
+   "path": "MS-Fabric/Load-MS-Fabric-data.md",
+   "sha256": "7a10de71129285d396150f77ae1fe4826cd7e01f49d38e0e618312cd1e6f89d0"
+  },
+  "https://help.qlik.com/en-US/cloud-services/Subsystems/ODBC_Connector_help/Content/Connectors_ODBC/MS-Fabric/MS-Fabric-connector.htm": {
+   "bytes": 2181,
+   "path": "MS-Fabric/MS-Fabric-connector.md",
+   "sha256": "426aa66dc73354f50bded6dbe8d19db54136a2643f76b11da98ebb6320f37226"
   },
   "https://help.qlik.com/en-US/cloud-services/Subsystems/ODBC_Connector_help/Content/Connectors_ODBC/Marketo/Create-Marketo-connection.htm": {
    "bytes": 6750,

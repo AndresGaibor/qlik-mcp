@@ -33,3 +33,13 @@ def test_las_coincidencias_siguen_el_orden_de_known_sin_repetir():
 def test_codigos_extrae_los_codigos_sin_repetir():
     texto = "RELOADS-010 y otra vez RELOADS-010, HTTP-403 y POTENTIAL_STALE_EXPRESSION; ODBC solo"
     assert diagnose.codigos(texto) == ["RELOADS-010", "HTTP-403", "POTENTIAL_STALE_EXPRESSION"]
+
+
+def test_sftp_sin_upload_apunta_a_la_ruta_medida():
+    hallados = diagnose.diagnose("emu_prod_sftp: recarga X: RELOADING / FAILED\n  Resource not found. (Connector error: Not found)")
+    assert [d.arreglo for d in hallados if "//upload/" in d.arreglo]
+
+
+def test_automate_sin_acceso_a_dataflows_remite_a_flow_set_node():
+    hallados = diagnose.diagnose("rawAPIRequest GET v1/dataflows/abc: 404 Unknown Service")
+    assert any("dataflow_reload" in d.arreglo for d in hallados)

@@ -25,6 +25,22 @@ Lista primero con `dfemu_connection_list`. Usa la referencia `lib://Espacio:Data
 
 `dfemu_file_list` lista solo DataFiles. Después usa `dfemu_file_download` y `dfemu_file_preview`; para QVD el lector local muestra columnas y filas, y puede escribir CSV. Drive, S3 y otros conectores no tienen listado de archivos en esta herramienta.
 
+## Impala, SFTP y Drive
+
+Los scripts de Impala los genera `dfemu_impala_script` (modos reader, writer y drop; tablas con prefijo `emu_`); luego `dfemu_script_set` y `dfemu_app_reload`. La conexión se cita como `LIB CONNECT TO '<Espacio>:<Conexión>'`, aunque esté en otro espacio. SFTP: `lib://<Espacio>:SFTP//upload/<archivo>`. Drive: `lib://<Espacio>:<Conexión>/<idCarpeta>/<archivo>`; ni SFTP ni Drive se limpian por API. Nunca escribas el host ni la IP en un script o doc.
+
+## Automate
+
+`dfemu_automation_template` crea la automatización (`script_reload`, `dataflow_reload`, `impala_writer`) y `dfemu_automation_set_params` cambia solo sus parámetros `p_<clave>`; luego `dfemu_automation_run`. Automate reescribe el script de una app, pero **no** el grafo de un Data Flow (su Raw API no ve `v1/dataflows`): cambia el grafo con `dfemu_flow_set_node` y deja a Automate la recarga. Un run fallido trae el error del bloque y `diagnostico:`.
+
+## Archivos subidos
+
+`dfemu_file_upload` sube CSV o Parquet a DataFiles (`emu_*`; no sobrescribe sin `overwrite`) y `dfemu_file_download` baja DataFiles, un `lib://` o el resultado de `connection`+`sql` como CSV o Parquet.
+
+## Diagnóstico
+
+Un error trae `firma:`, `diagnostico:` y `arreglo:`; usa `dfemu_diagnose` con el texto de un fallo antiguo. Si empieza por `ACCION DEL USUARIO NECESARIA`, transmite la pregunta y para.
+
 ## Script
 
 Usa `dfemu_app_create` para una app de script, `dfemu_script_get`, `dfemu_script_set`, `dfemu_app_data_model` y `dfemu_app_eval` para leer y editar. Valida antes de subir y recarga con `dfemu_app_reload`.

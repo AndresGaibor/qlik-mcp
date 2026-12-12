@@ -1,5 +1,11 @@
 # Handoff: control de Qlik Cloud desde dfemu
 
+> **Actualización 2026-12-12.** Hoy el MCP anuncia 73 herramientas (76 con `DFEMU_MCP_ALLOW_UI=1`) y la suite
+> da 980 pasan, 1 omitida. La interfaz está desactivada por defecto (`07-limitaciones-ui.md`) y la campaña de
+> extremo a extremo (archivos, script, Data Flow, Automate, Impala, SFTP, Drive) está en `08-automate.md`. El
+> tenant ya no tiene `emu_ui_piv`; quedan los `emu_demo_*` y las plantillas `emu_e2e_*`. Lo que sigue de este
+> documento describe el estado del 2026-11-28 (pivot y script por la interfaz) y sirve de historia.
+
 **Fecha:** 2026-11-28. **Rama:** `main`, último commit `3b4a79b`. **CI:** run `46115671928` en verde
 (py3.11 y py3.12 × ubuntu y windows).
 Para quien siga: leer antes `CLAUDE.md` (reglas) y `01-hallazgos-api-qlik.md` (lo ya medido).
