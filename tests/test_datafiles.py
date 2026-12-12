@@ -1,37 +1,97 @@
-import os
-import sys
+import csv
+import json
+import re
+from types import SimpleNamespace
 
+import duckdb
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
-from emulator import datafiles  # noqa: E402
-from emulator.bridge import BridgeError  # noqa: E402
+from emulator import datafiles
+from emulator.bridge import BridgeError
 
 CONEXION = "a" * 24
+SB = "0" * 24
+APP = "c" * 24
 UUID = "11111111-2222-3333-4444-555555555555"
+ESPACIO = "Entrenamiento Dataflow"
 
 
 class FakeTenant:
-    """Dobles de `Bridge` para lectura y descarga: registra las peticiones."""
+    """Doble de `Bridge` para `resolve` y `upload`: registra las peticiones."""
 
     def __init__(self, respuestas=None):
         self.respuestas = respuestas or {}
         self.llamadas = []
-        self.descargas = []
+        self.subidas = []
 
     def get(self, path, query=None):
         self.llamadas.append((path, query))
         return self.respuestas.get(path, [])
 
-    def download(self, path, dest, query=None):
-        self.descargas.append((path, dest))
-        with open(dest, "wb") as archivo:
-            archivo.write(b"contenido")
+    def upload_datafile(self, local_path, name, connection_id, space_id, file_id=""):
+        self.subidas.append((local_path, name, connection_id, space_id, file_id))
+        return {"id": UUID, "name": name}
 
 
-def _meta(nombre="ventas.csv", tamano=10, identificador=UUID):
-    return {"id": identificador, "name": nombre, "size": tamano}
+class FakeRemote:
+    """Doble de `Remote`: un espacio de pruebas con nombre y una app auxiliar ya creada."""
+
+    def __init__(self, app_existente=True):
+        self.app_existente = app_existente
+        self.creadas = []
+        self.llamadas = []
+
+    def spaces(self):
+        return [{"id": SB, "name": ESPACIO}]
+
+    def space_id(self, ref):
+        return SB if ref in ("", SB, ESPACIO) else ref
+
+    def find_app(self, name):
+        if not self.app_existente:
+            raise BridgeError("no hay ninguna app llamada emu_dl_export")
+        return SimpleNamespace(app_id=APP, name=name)
+
+    def create_app(self, name, space_id):
+        self.creadas.append((name, space_id))
+        return APP
+
+    def datafiles_connection(self, space_id):
+        self.llamadas.append(space_id)
+        return CONEXION
+
+
+class FakeEngine:
+    """Doble del `Bridge` del motor: guarda el script y responde `app tables` y `app eval` por páginas."""
+
+    def __init__(self, campos, filas, ok=True):
+        self.campos = campos
+        self.filas = filas  # lista de (numero_de_fila, [valores]); None = nulo
+        self.ok = ok
+        self.scripts = []
+        self.paginas = []
+
+    def script_set(self, app, script):
+        self.scripts.append((app, script))
+
+    def cli_read(self, args):
+        if args[:2] == ["app", "tables"]:
+            campos = ", ".join(["__rowno", *self.campos, "__page"])
+            return f"dfemu_export    {len(self.filas)}    1 KB    {campos}\n"
+        pagina = int(args[args.index("is") + 1])
+        self.paginas.append(pagina)
+        tam = datafiles.PAGE_ROWS
+        filas = [f for f in self.filas if (f[0] - 1) // tam + 1 == pagina]
+        matriz = [[{"qText": str(n)}, *[{"qText": "-" if v is None else v} for v in vals]] for n, vals in reversed(filas)]
+        return json.dumps([{"qMatrix": matriz}])
+
+
+def _reload_ok(monkeypatch, ok=True):
+    monkeypatch.setattr(datafiles.reload, "run", lambda bridge, app, timeout=300, **kw: {"ok": ok, "state": "x"})
+
+
+def _meta(nombre="ventas.csv", tamano=10, identificador=UUID, carpeta="/"):
+    return {"id": identificador, "name": nombre, "size": tamano, "folderPath": carpeta}
 
 
 def test_resolve_por_id_pide_el_archivo_directamente():
@@ -77,41 +137,135 @@ def test_resolve_sin_coincidencias_falla():
         datafiles.resolve(tenant, CONEXION, "falta.csv")
 
 
-def test_descargar_sin_ruta_medida_pide_la_pestaña_y_no_llama_al_tenant(tmp_path):
-    tenant = FakeTenant()
+def test_upload_sin_overwrite_no_reemplaza_un_archivo_existente(tmp_path):
+    local = tmp_path / "ventas.csv"
+    local.write_text("a\n1\n", encoding="utf-8")
+    existente = {"id": "9" * 24, "name": "ventas.csv", "folderPath": "/"}
+    tenant = FakeTenant({"v1/data-files": [existente]})
 
-    with pytest.raises(datafiles.NecesitaNavegador, match="pestaña de Qlik Cloud"):
-        datafiles.download(tenant, _meta(), tmp_path)
+    with pytest.raises(ValueError, match=re.escape("ya existe `ventas.csv`; repite con overwrite=true")):
+        datafiles.upload(tenant, FakeRemote(), local, "ventas.csv", SB)
 
-    assert tenant.descargas == []
+    assert tenant.subidas == []
+
+
+def test_upload_con_overwrite_actualiza_el_archivo_existente(tmp_path):
+    local = tmp_path / "ventas.csv"
+    local.write_text("a\n1\n", encoding="utf-8")
+    existente = {"id": "9" * 24, "name": "ventas.csv", "folderPath": "/"}
+    tenant = FakeTenant({"v1/data-files": [existente]})
+
+    meta = datafiles.upload(tenant, FakeRemote(), local, "ventas.csv", SB, overwrite=True)
+
+    assert tenant.subidas == [(str(local), "ventas.csv", CONEXION, SB, "9" * 24)]
+    assert meta["name"] == "ventas.csv"
+
+
+def test_upload_nuevo_pasa_file_id_vacio(tmp_path):
+    local = tmp_path / "ventas.csv"
+    local.write_text("a\n1\n", encoding="utf-8")
+    tenant = FakeTenant({"v1/data-files": []})
+
+    datafiles.upload(tenant, FakeRemote(), local, "emu_ventas.csv", SB)
+
+    assert tenant.subidas == [(str(local), "emu_ventas.csv", CONEXION, SB, "")]
 
 
 def test_tamano_sobre_el_maximo_falla_antes_de_cualquier_peticion(tmp_path, monkeypatch):
     monkeypatch.setattr(datafiles, "MAX_MB", 1)
-    tenant = FakeTenant()
+    remote = FakeRemote()
 
     with pytest.raises(BridgeError, match="supera el máximo"):
-        datafiles.download(tenant, _meta(tamano=2 * 1024 * 1024), tmp_path)
+        datafiles.download(FakeEngine([], []), remote, _meta(tamano=2 * 1024 * 1024), tmp_path)
 
-    assert tenant.descargas == []
-
-
-def test_con_ruta_medida_descarga_al_directorio_con_el_nombre_saneado(tmp_path, monkeypatch):
-    # Ruta de prueba: solo verifica el mecanismo (formato de la ruta y destino), no una ruta medida.
-    monkeypatch.setattr(datafiles, "DOWNLOAD_NEEDS_BROWSER", False)
-    monkeypatch.setattr(datafiles, "DOWNLOAD_ROUTE", "v1/data-files/{id}/content")
-    tenant = FakeTenant()
-
-    destino = datafiles.download(tenant, _meta(nombre="../../x.qvd"), tmp_path)
-
-    assert destino == tmp_path / "x.qvd"
-    assert destino.read_bytes() == b"contenido"
-    assert tenant.descargas == [(f"v1/data-files/{UUID}/content", str(destino))]
+    assert remote.llamadas == [] and remote.creadas == []
 
 
-def test_nombre_que_se_queda_sin_caracteres_utiles_falla(tmp_path, monkeypatch):
-    monkeypatch.setattr(datafiles, "DOWNLOAD_NEEDS_BROWSER", False)
-    monkeypatch.setattr(datafiles, "DOWNLOAD_ROUTE", "v1/data-files/{id}/content")
+def test_script_de_lib_carga_con_recno_y_limita_filas():
+    script = datafiles._script({"lib": "lib://Entrenamiento Dataflow:DataFiles/x.csv"}, 50)
+
+    assert "[dfemu_src]: LOAD *, RecNo() AS __rowno FROM [lib://Entrenamiento Dataflow:DataFiles/x.csv] (" in script
+    assert "WHERE __rowno <= 50;" in script
+    assert "Ceil(__rowno / 500) AS __page" in script
+
+
+def test_script_sql_exige_conexion_sin_comillas_y_una_sola_fuente():
+    with pytest.raises(ValueError, match="no válidas"):
+        datafiles._script({"sql": "SELECT 1", "connection": "a'b"}, 10)
+    with pytest.raises(ValueError, match="no ambos ni ninguno"):
+        datafiles._script({"lib": "lib://E:DataFiles/x.csv", "sql": "SELECT 1", "connection": "c"}, 10)
+
+
+def test_engine_export_csv_lee_las_paginas_en_orden_de_fila(tmp_path, monkeypatch):
+    monkeypatch.setattr(datafiles, "PAGE_ROWS", 2)
+    _reload_ok(monkeypatch)
+    motor = FakeEngine(["ciudad", "monto"], [(1, ["Quito", "10"]), (2, ["Guayaquil", None]), (3, ["Cuenca", "30"])])
+    dest = tmp_path / "salida.csv"
+
+    res = datafiles.engine_export(motor, FakeRemote(), {"lib": "lib://E:DataFiles/x.csv"}, dest)
+
+    assert res.rows == 3 and res.columns == ["ciudad", "monto"]
+    assert motor.paginas == [1, 2]
+    with dest.open(encoding="utf-8", newline="") as f:
+        assert list(csv.reader(f)) == [["ciudad", "monto"], ["Quito", "10"], ["Guayaquil", ""], ["Cuenca", "30"]]
+
+
+def test_engine_export_parquet_tiene_las_mismas_filas_que_el_motor(tmp_path, monkeypatch):
+    monkeypatch.setattr(datafiles, "PAGE_ROWS", 2)
+    _reload_ok(monkeypatch)
+    motor = FakeEngine(["ciudad", "monto"], [(1, ["Quito", "10"]), (2, ["Guayaquil", "20"]), (3, ["Cuenca", "30"])])
+    dest = tmp_path / "salida.parquet"
+
+    datafiles.engine_export(motor, FakeRemote(), {"lib": "lib://E:DataFiles/x.csv"}, dest)
+
+    with duckdb.connect() as con:
+        filas = con.execute("SELECT ciudad, monto FROM read_parquet(?) ORDER BY ciudad", [str(dest)]).fetchall()
+    assert filas == [("Cuenca", "30"), ("Guayaquil", "20"), ("Quito", "10")]
+    assert not (tmp_path / "salida.parquet.csv.tmp").exists()
+
+
+def test_engine_export_limita_filas_y_no_supera_el_tope(tmp_path, monkeypatch):
+    monkeypatch.setattr(datafiles, "PAGE_ROWS", 2)
+    monkeypatch.setattr(datafiles, "MAX_ROWS", 5)
+    _reload_ok(monkeypatch)
+    motor = FakeEngine(["ciudad"], [(1, ["Quito"])])
+
+    datafiles.engine_export(motor, FakeRemote(), {"lib": "lib://E:DataFiles/x.csv"}, tmp_path / "s.csv", max_rows=100)
+
+    assert "WHERE __rowno <= 5;" in motor.scripts[0][1]
+
+
+def test_engine_export_recarga_fallida_no_escribe(tmp_path, monkeypatch):
+    _reload_ok(monkeypatch, ok=False)
+    dest = tmp_path / "s.csv"
+
+    with pytest.raises(BridgeError, match="la exportación no terminó bien"):
+        datafiles.engine_export(FakeEngine(["a"], []), FakeRemote(), {"lib": "lib://E:DataFiles/x.csv"}, dest)
+
+    assert not dest.exists()
+
+
+def test_engine_export_crea_la_app_auxiliar_si_no_existe(tmp_path, monkeypatch):
+    _reload_ok(monkeypatch)
+    remote = FakeRemote(app_existente=False)
+
+    datafiles.engine_export(FakeEngine(["a"], [(1, ["x"])]), remote, {"lib": "lib://E:DataFiles/x.csv"}, tmp_path / "s.csv")
+
+    assert remote.creadas == [(datafiles.EXPORT_APP, SB)]
+
+
+def test_download_usa_el_nombre_del_espacio_y_la_carpeta_del_archivo(tmp_path, monkeypatch):
+    _reload_ok(monkeypatch)
+    motor = FakeEngine(["a"], [(1, ["x"])])
+
+    res = datafiles.download(motor, FakeRemote(), _meta(nombre="ventas.csv", carpeta="/a/b/"), tmp_path, "csv", SB)
+
+    assert res.path == tmp_path / "ventas.csv"
+    assert "lib://Entrenamiento Dataflow:DataFiles/a/b/ventas.csv" in motor.scripts[0][1]
+
+
+def test_download_nombre_que_se_queda_sin_caracteres_utiles_falla(tmp_path, monkeypatch):
+    _reload_ok(monkeypatch)
 
     with pytest.raises(BridgeError, match="no utilizable"):
-        datafiles.download(FakeTenant(), _meta(nombre=".."), tmp_path)
+        datafiles.download(FakeEngine(["a"], []), FakeRemote(), _meta(nombre=".."), tmp_path)

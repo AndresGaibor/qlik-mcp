@@ -13,7 +13,7 @@ from . import __version__
 from .console import utf8_stdout as _utf8_stdout
 from . import calibrate, compare, coverage, dfw, jsonio, oracle, reload, scriptnode, tasks
 from . import script as qvs
-from .bridge import SANDBOX_SPACE_ID, Bridge, BridgeError, DryRun, SafetyError
+from .bridge import PREFIX, SANDBOX_SPACE_ID, Bridge, BridgeError, DryRun, SafetyError
 from .remote import BASE_APP_ID, Remote, UnsupportedGraph
 
 
@@ -149,17 +149,34 @@ def _coverage(a: argparse.Namespace) -> int:
     return 1 if resumen.get(coverage.FALLA) else 0
 
 
+def _conservado(nombre: str, prefijos: tuple[str, ...]) -> bool:
+    return nombre.startswith(prefijos)
+
+
+def _marca(nombre: str, prefijos: tuple[str, ...]) -> str:
+    return " (conservado por --keep)" if _conservado(nombre, prefijos) else ""
+
+
 def _cleanup(a: argparse.Namespace) -> None:
+    for prefijo in a.keep:
+        if not prefijo.startswith(PREFIX):
+            sys.exit(f"error: --keep {prefijo}: el prefijo debe empezar por {PREFIX}")
     remote = Remote(make_bridge(a.apply))
     try:
-        flows, files = remote.list_emu()
+        flows, files, autos = remote.list_emu()
     except (BridgeError, SafetyError) as e:
         sys.exit(f"error: {e}")
+    prefijos = tuple(a.keep)
     for r in flows:
-        print(f"app {r.name} ({r.app_id})")
+        print(f"app {r.name} ({r.app_id}){_marca(r.name, prefijos)}")
     for n in files:
-        print(f"archivo {n}")
-    if not flows and not files:
+        print(f"archivo {n}{_marca(n, prefijos)}")
+    for x in autos:
+        print(f"automatización {x['name']} ({x['id']}){_marca(x['name'], prefijos)}")
+    flows = [r for r in flows if not _conservado(r.name, prefijos)]
+    files = [n for n in files if not _conservado(n, prefijos)]
+    autos = [x for x in autos if not _conservado(x["name"], prefijos)]
+    if not flows and not files and not autos:
         print("nada que limpiar")
         return
     if not a.apply:
@@ -175,7 +192,9 @@ def _cleanup(a: argparse.Namespace) -> None:
             gone += 1
             print(f"ya no existe (entrada obsoleta del indice de Qlik): {r.name} ({r.app_id})")
     remote.discard_files(files)
-    print(f"borrados: {len(flows) - gone} app(s), {len(files)} archivo(s)")
+    for x in autos:
+        remote.discard_automation(x["id"])
+    print(f"borrados: {len(flows) - gone} app(s), {len(files)} archivo(s), {len(autos)} automatización(es)")
 
 
 def _compare(a: argparse.Namespace) -> None:
@@ -336,6 +355,12 @@ def main(argv: list[str] | None = None) -> int:
 
 def _dispatch(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
+    # `flow` y `ui` manejan el editor de Qlik Cloud por Chrome: apagados salvo opt-in; `flow types` no usa el navegador
+    interfaz = args[:1] in (["flow"], ["ui"]) and args[:2] != ["flow", "types"]
+    if interfaz and not any(os.environ.get(v) == "1" for v in ("DFEMU_ALLOW_UI", "DFEMU_MCP_ALLOW_UI")):
+        print("error: la interfaz está desactivada; DFEMU_ALLOW_UI=1 la activa "
+              "(docs/banco-de-pruebas/07-limitaciones-ui.md)", file=sys.stderr)
+        return 2
     if args[:1] == ["flow"]:  # control compacto para agentes; ver flowctl y uictl
         from . import flowctl
         return flowctl.main(args[1:])
@@ -415,8 +440,10 @@ def _dispatch(argv: list[str] | None = None) -> int:
     su.add_argument("--base-app", help="id del flujo base (si no, se elige de una lista)")
     dr = sub.add_parser("doctor", help="comprueba el entorno (Python, CLI de Qlik, contexto, espacio, datos, escritura) sin tocar el tenant")
     dr.add_argument("--online", action="store_true", help="ademas prueba una lectura minima contra el tenant")
-    cl = sub.add_parser("cleanup", help="borra apps y archivos emu_* del espacio permitido")
+    cl = sub.add_parser("cleanup", help="borra apps, archivos y automatizaciones emu_* de los espacios permitidos")
     cl.add_argument("--apply", action="store_true", help="borrar de verdad (sin esto solo lista)")
+    cl.add_argument("--keep", action="append", default=[], metavar="PREFIJO",
+                    help="conserva los objetos cuyo nombre empieza por PREFIJO (repetible; debe empezar por emu_)")
     co = sub.add_parser("coverage", help="mide que processors usa el corpus y que se puede ejecutar")
     co.add_argument("files", nargs="*", help="archivos .dfw (por omision, samples/**/*.dfw)")
     co.add_argument("--stub", action="store_true", help="sirve las fuentes de base de datos con 20 filas de relleno para ver si el resto del flujo ejecuta")

@@ -27,6 +27,7 @@ def runner(states, app=APP, log=""):
         ("POST", "v1/reloads"): {"id": RID, "status": "QUEUED", "appId": app},
         ("GET", f"v1/reloads/{RID}"): lambda body: {"id": RID, "status": next_state(body), "log": log},
         ("GET", f"v1/apps/{app}"): {"attributes": {"name": "emu_x", "spaceId": SANDBOX_SPACE_ID}},
+        ("GET", f"v1/apps/{app}/scripts/current"): {"script": "SELECT 1;"},
     })
 
 
@@ -39,7 +40,8 @@ def test_start_posts_the_app_id():
 
 def test_start_rejects_a_response_without_id():
     r = FakeRunner({("POST", "v1/reloads"): {"status": "QUEUED"},
-                    ("GET", f"v1/apps/{APP}"): {"attributes": {"name": "emu_x", "spaceId": SANDBOX_SPACE_ID}}})
+                    ("GET", f"v1/apps/{APP}"): {"attributes": {"name": "emu_x", "spaceId": SANDBOX_SPACE_ID}},
+                    ("GET", f"v1/apps/{APP}/scripts/current"): {"script": "SELECT 1;"}})
     b = Bridge(runner=r, apply=True)
     with pytest.raises(ValueError):
         reload.start(b, APP)

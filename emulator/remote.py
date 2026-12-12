@@ -8,7 +8,7 @@ import uuid
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlsplit
 
-from . import policy
+from . import automate, policy
 from .bridge import PREFIX, SANDBOX_SPACE_ID, Bridge, BridgeError, SafetyError, valid_id
 
 # Flujo base que solo se lee y se clona; se configura con DFEMU_BASE_APP.
@@ -189,10 +189,17 @@ class Remote:
 
     def datafiles_connection(self, space_id: str) -> str:
         """Id de la conexión `DataFiles` del espacio."""
+        conn = self._datafiles_conn(space_id)
+        if conn is None:
+            raise BridgeError("no se encontró la conexión DataFiles")
+        return conn
+
+    def _datafiles_conn(self, space_id: str) -> str | None:
+        """Id de la conexión `DataFiles` del espacio, o `None` si el espacio no la tiene."""
         for conn in self.connections(space_id):
             if (conn.get("qName") or conn.get("name")) == "DataFiles":
                 return _check(conn["id"])
-        raise BridgeError("no se encontró la conexión DataFiles")
+        return None
 
     def create_app(self, name: str, space_id: str) -> str:
         """App de Qlik script vacía en el espacio; devuelve su id."""
@@ -353,34 +360,45 @@ class Remote:
     def discard(self, app_id: str) -> None:
         self._b.delete(f"v1/apps/{_check(app_id)}")
 
-    def _datafiles_conn_id(self, space_id: str = SANDBOX_SPACE_ID) -> str:
-        return self.datafiles_connection(space_id)
+    def list_emu(self) -> tuple[list[FlowRef], list[str], list[dict[str, str]]]:
+        """Apps, archivos y automatizaciones `emu_*` de todos los espacios permitidos (`policy.load().spaces`).
 
-    def list_emu(self) -> tuple[list[FlowRef], list[str]]:
-        """Apps y archivos `emu_*` del espacio permitido; nada de otros espacios.
-
-        No usa `list_dataflows`: tambien hay que borrar apps `emu_*` que no son de flujo.
+        No usa `list_dataflows`: tambien hay que borrar apps `emu_*` que no son de flujo. Los archivos viven en la
+        conexión `DataFiles` de cada espacio; un espacio sin ella no tiene archivos que listar. Las automatizaciones
+        no llevan espacio en su listado: se filtran solo por prefijo.
         """
+        espacios = policy.load().spaces
         flows = []
-        items = self.items({"resourceType": "app"})
-        for it in items:
+        for it in self.items({"resourceType": "app"}):
             app_id = (it.get("resourceAttributes") or {}).get("id") or it.get("resourceId")
-            if app_id and it.get("spaceId") == SANDBOX_SPACE_ID and str(it.get("name", "")).startswith(PREFIX):
+            if app_id and it.get("spaceId") in espacios and str(it.get("name", "")).startswith(PREFIX):
                 flows.append(FlowRef(it.get("name") or "", app_id, it["spaceId"]))
-        found = self._b.get("v1/data-files", {"connectionId": self._datafiles_conn_id(), "limit": 100}) or []
-        files = sorted({f["name"] for f in found if str(f.get("name", "")).startswith(PREFIX)})
-        return flows, files
+        files: set[str] = set()
+        for conn_id in self._datafiles_conns(espacios):
+            found = self._b.get("v1/data-files", {"connectionId": conn_id, "limit": 100}) or []
+            files.update(f["name"] for f in found if str(f.get("name", "")).startswith(PREFIX))
+        autos = [{"id": str(a["id"]), "name": str(a["name"])} for a in automate.ls(self._b)
+                 if str(a.get("name", "")).startswith(PREFIX)]
+        return flows, sorted(files), sorted(autos, key=lambda a: a["name"])
+
+    def _datafiles_conns(self, espacios: frozenset[str]) -> list[str]:
+        """Conexiones `DataFiles` de los espacios dados, en orden fijo; los que no la tienen se saltan."""
+        ids = (self._datafiles_conn(espacio) for espacio in sorted(espacios))
+        return [i for i in ids if i is not None]
 
     def discard_files(self, names: list[str]) -> None:
         if not names:
             return
-        conn_id = self._datafiles_conn_id()
         ids = []
-        for name in names:
-            found = self._b.get("v1/data-files", {"connectionId": conn_id, "name": name}) or []
-            ids += [f["id"] for f in found if f.get("name") == name]  # coincidencia exacta
+        for conn_id in self._datafiles_conns(policy.load().spaces):
+            for name in names:
+                found = self._b.get("v1/data-files", {"connectionId": conn_id, "name": name}) or []
+                ids += [f["id"] for f in found if f.get("name") == name]  # coincidencia exacta
         if ids:
             self._b.post("v1/data-files/actions/delete", {"delete": [{"id": i} for i in ids]})
+
+    def discard_automation(self, automation_id: str) -> None:
+        automate.rm(self._b, automation_id)
 
     def validity_of(self, graph: dict, base_app_id: str = BASE_APP_ID) -> PushResult:
         clone = self.clone(base_app_id, "emu_v_" + uuid.uuid4().hex[:8])

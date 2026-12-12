@@ -80,3 +80,57 @@ def test_check_nombra_lo_que_falta(cfg):
         policy.check("produccion", SB, "el flujo")
     assert "emu_" in str(err.value) and "write_spaces" in str(err.value)
     policy.check("emu_x", SB, "el flujo")
+
+
+GUARDA = (
+    "// dfemu:guard-table vTable\n"
+    "SET vTable = 'emu_t';\n"
+    "IF Left('$(vTable)', 4) <> 'emu_' THEN\n"
+    "  CALL dfemu_tabla_no_permitida;\n"
+    "END IF\n"
+)
+
+
+def test_write_spaces_solo_acepta_ids_de_espacio(cfg):
+    escribir(cfg, {"write_spaces": ["Corp. Favorita", OTRO]})
+    pol = policy.load()
+    assert OTRO in pol.spaces and "Corp. Favorita" not in pol.spaces
+    assert "write_spaces: entrada que no es un id de espacio (24 hex) ignorada" in policy.avisos()
+
+
+def test_check_sql_bloquea_escritura_en_tabla_sin_prefijo(cfg):
+    with pytest.raises(policy.SafetyError, match="la tabla `ventas`"):
+        policy.check_sql("SQL INSERT INTO default.ventas VALUES (1);")
+    with pytest.raises(policy.SafetyError, match="la tabla `ventas`"):
+        policy.check_sql("SQL INSERT INTO `default`.`ventas` VALUES (1);")
+    with pytest.raises(policy.SafetyError, match="la tabla `ventas`"):
+        policy.check_sql("SQL DROP TABLE IF EXISTS default.ventas;")
+
+
+def test_check_sql_permite_prefijo_y_lectura(cfg):
+    policy.check_sql("SQL INSERT INTO default.emu_x VALUES (1);")
+    policy.check_sql("SQL SELECT * FROM default.ventas LIMIT 5;")
+
+
+def test_check_sql_ignora_comentarios(cfg):
+    policy.check_sql("// SQL INSERT INTO default.ventas VALUES (1);\nSQL SELECT 1;")
+    policy.check_sql("/* SQL DROP TABLE default.ventas; */ SQL SELECT 1;")
+
+
+def test_check_sql_tabla_por_variable_con_guarda(cfg):
+    policy.check_sql(GUARDA + "SQL INSERT INTO default.$(vTable) VALUES (1);")
+
+
+def test_check_sql_tabla_por_variable_sin_guarda(cfg):
+    with pytest.raises(policy.SafetyError, match="sin la guarda"):
+        policy.check_sql("SET vTable = 'emu_t';\nSQL INSERT INTO default.$(vTable) VALUES (1);")
+
+
+def test_check_sql_vtable_asignada_sin_prefijo(cfg):
+    with pytest.raises(policy.SafetyError, match="solo puede asignarse"):
+        policy.check_sql(GUARDA.replace("emu_t", "ventas") + "SQL INSERT INTO default.$(vTable) VALUES (1);")
+
+
+def test_check_sql_rechaza_otra_variable_como_tabla(cfg):
+    with pytest.raises(policy.SafetyError, match="variable que dfemu no puede comprobar"):
+        policy.check_sql("SQL INSERT INTO default.$(tabla) VALUES (1);")

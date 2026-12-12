@@ -1,0 +1,186 @@
+"""Scripts Qlik para leer y escribir Impala. Solo generan texto: el tenant lo ejecuta una app `emu_*`.
+
+`writer_script` carga un archivo y lo escribe en una tabla de Impala por lotes de INSERT. Todas las columnas son
+STRING: la escritura no adivina tipos (un CAST posterior es del consumidor). Una tabla `emu_*` es la única que se
+escribe; con `table_var=True` el nombre queda en `SET vTable = '...';` y el script se guarda a sí mismo con una guarda
+de prefijo en tiempo de ejecución, que `policy.check_sql` verifica antes de subirlo.
+Limitación: un valor del dato que contenga `$(` se expandiría al ejecutar el `INSERT`.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import PurePosixPath
+
+from . import policy
+
+MODES = ("create", "replace", "append")
+MAX_BATCH_ROWS = 5000
+
+_IDENTIFICADOR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Texto que se pega entre comillas simples o corchetes de Qlik: sin comillas, corchetes, `$`, `;` ni saltos de línea.
+_TEXTO_SEGURO = re.compile(r"[^'\[\]$;\r\n]+")
+_CONSULTA_LECTURA = re.compile(r"\s*(?:SELECT|WITH)\b", re.IGNORECASE)
+
+_LOAD = {
+    ".csv": "txt, utf8, embedded labels, delimiter is ',', msq",
+    ".txt": "txt, utf8, embedded labels, delimiter is ',', msq",
+    ".parquet": "parquet",
+    ".qvd": "qvd",
+    ".xlsx": "ooxml, embedded labels",
+}
+_STORE = {
+    ".csv": "txt, utf8, embedded labels, delimiter is ',', msq",
+    ".txt": "txt, utf8, embedded labels, delimiter is ',', msq",
+    ".parquet": "parquet",
+    ".qvd": "qvd",
+}
+
+
+def load_format(path: str) -> str:
+    """Cláusula de formato de `LOAD * FROM [ruta] (…)` según la extensión de `path`."""
+    ext = PurePosixPath(path).suffix.lower()
+    if ext not in _LOAD:
+        raise ValueError(f"formato no soportado para cargar: {ext or 'sin extensión'}")
+    return _LOAD[ext]
+
+
+def _store_format(path: str) -> str:
+    ext = PurePosixPath(path).suffix.lower()
+    if ext not in _STORE:
+        raise ValueError(f"formato no soportado para guardar: {ext or 'sin extensión'}")
+    return _STORE[ext]
+
+
+def _prefijo_de(nombre: str) -> str:
+    """Primer prefijo permitido con el que empieza `nombre`; ValueError si ninguno."""
+    prefijos = policy.load().prefixes
+    for prefijo in prefijos:
+        if nombre.startswith(prefijo):
+            return prefijo
+    raise ValueError(f"la tabla debe empezar por {', '.join(prefijos)}")
+
+
+def _tabla(tabla: str) -> None:
+    if not _IDENTIFICADOR.fullmatch(tabla):
+        raise ValueError("el nombre de la tabla solo admite letras, dígitos y `_`")
+    _prefijo_de(tabla)
+
+
+def _base(base: str) -> None:
+    if not _IDENTIFICADOR.fullmatch(base):
+        raise ValueError("el nombre de la base de datos solo admite letras, dígitos y `_`")
+
+
+def _conexion(conexion: str) -> None:
+    if not _TEXTO_SEGURO.fullmatch(conexion):
+        raise ValueError("el nombre de la conexión tiene caracteres que Qlik interpreta (comillas, corchetes, `$`, `;`)")
+
+
+def _fuente(fuente: str) -> None:
+    if not fuente.startswith("lib://") or not _TEXTO_SEGURO.fullmatch(fuente):
+        raise ValueError("la fuente debe ser una ruta lib:// sin comillas, corchetes, `$` ni `;`")
+
+
+def _destino(destino: str) -> None:
+    _fuente(destino)
+    _prefijo_de(PurePosixPath(destino).name)
+
+
+def _consulta(sql: str) -> None:
+    if not _CONSULTA_LECTURA.match(sql):
+        raise ValueError("la consulta de lectura debe empezar por SELECT o WITH")
+    if ";" in sql or "$" in sql:
+        raise ValueError("la consulta no admite `;` ni `$` (Qlik los interpreta fuera de la sentencia)")
+
+
+def writer_script(
+    connection: str,
+    table: str,
+    source: str,
+    mode: str = "create",
+    database: str = "default",
+    batch_rows: int = 500,
+    table_var: bool = False,
+) -> str:
+    """Script que carga `source` y lo escribe en `database.table` de Impala en lotes de `batch_rows` filas.
+
+    `mode`: `create` (la tabla no debe existir), `replace` (la borra y la crea) o `append` (solo INSERT).
+    `table_var=True` deja el nombre en `SET vTable = '<table>';` con la guarda de prefijo, para que una
+    automatización reemplace ese literal sin tocar el resto.
+    """
+    _tabla(table)
+    _base(database)
+    _conexion(connection)
+    _fuente(source)
+    if mode not in MODES:
+        raise ValueError(f"modo no válido: {mode} (usa {', '.join(MODES)})")
+    if not 1 <= batch_rows <= MAX_BATCH_ROWS:
+        raise ValueError(f"batch_rows debe estar entre 1 y {MAX_BATCH_ROWS}")
+
+    prefijo = _prefijo_de(table)
+    objeto = f"`{database}`.`$(vTable)`" if table_var else f"`{database}`.`{table}`"
+    lineas = ["// dfemu:impala-writer v1"]
+    if table_var:
+        lineas += [
+            "// dfemu:guard-table vTable",
+            f"SET vTable = '{table}';",
+            f"IF Left('$(vTable)', {len(prefijo)}) <> '{prefijo}' THEN",
+            f"  TRACE dfemu: la tabla $(vTable) no lleva el prefijo {prefijo};",
+            "  CALL dfemu_tabla_no_permitida;",
+            "END IF",
+        ]
+    lineas += [
+        f"LET vBatch = {batch_rows};",
+        f"[dfemu_src]: LOAD * FROM [{source}] ({load_format(source)});",
+        f"LIB CONNECT TO '{connection}';",
+        "LET vCols = '';",
+        "FOR i = 1 TO NoOfFields('dfemu_src')",
+        "  LET vCols = vCols & If(i > 1, ', ') & '`' & FieldName(i, 'dfemu_src') & '` STRING';",
+        "NEXT i",
+    ]
+    if mode == "replace":
+        lineas.append(f"SQL DROP TABLE IF EXISTS `{database}`.`{table}` !EXECUTE_NON_SELECT_QUERY;")
+    if mode in ("create", "replace"):
+        lineas.append(f"SQL CREATE TABLE {objeto} ($(vCols)) STORED AS PARQUET !EXECUTE_NON_SELECT_QUERY;")
+    lineas += [
+        "LET vRows = NoOfRows('dfemu_src');",
+        "FOR vStart = 0 TO vRows - 1 STEP vBatch",
+        "  LET vValues = '';",
+        "  FOR r = vStart TO RangeMin(vStart + vBatch, vRows) - 1",
+        "    LET vRow = '';",
+        "    FOR i = 1 TO NoOfFields('dfemu_src')",
+        "      LET vVal = Peek(FieldName(i, 'dfemu_src'), r, 'dfemu_src');",
+        ("      LET vRow = vRow & If(i > 1, ', ') & If(IsNull(vVal) or Len(vVal) = 0, 'NULL', "
+         "chr(39) & Replace(Replace(vVal, '\\', '\\\\'), chr(39), '\\' & chr(39)) & chr(39));"),
+        "    NEXT i",
+        "    LET vValues = vValues & If(r > vStart, ', ') & '(' & vRow & ')';",
+        "  NEXT r",
+        f"  SQL INSERT INTO {objeto} VALUES $(vValues) !EXECUTE_NON_SELECT_QUERY;",
+        "NEXT vStart",
+        f"[dfemu_check]: SQL SELECT COUNT(*) AS filas FROM {objeto};",
+        "DROP TABLE dfemu_src;",
+    ]
+    return "\n".join(lineas) + "\n"
+
+
+def reader_script(connection: str, sql: str, store_to: str = "") -> str:
+    """Script que ejecuta una consulta SELECT/WITH en Impala y, si `store_to`, la guarda en un archivo `emu_*`."""
+    _conexion(connection)
+    _consulta(sql)
+    lineas = [f"LIB CONNECT TO '{connection}';", f"[dfemu_lectura]: SQL {sql};"]
+    if store_to:
+        _destino(store_to)
+        lineas.append(f"STORE dfemu_lectura INTO [{store_to}] ({_store_format(store_to)});")
+    return "\n".join(lineas) + "\n"
+
+
+def drop_script(connection: str, table: str, database: str = "default") -> str:
+    """Script que borra `database.table` de Impala. Solo tablas con prefijo permitido."""
+    _conexion(connection)
+    _tabla(table)
+    _base(database)
+    return (
+        f"LIB CONNECT TO '{connection}';\n"
+        f"SQL DROP TABLE IF EXISTS `{database}`.`{table}` !EXECUTE_NON_SELECT_QUERY;\n"
+    )

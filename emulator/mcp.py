@@ -34,17 +34,33 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, TextIO
 
-from . import __version__, jsonio, knowledge, policy, redact
-from .bridge import SANDBOX_SPACE_ID
+from . import __version__, diagnose, jsonio, knowledge, policy, redact
+from .bridge import SANDBOX_SPACE_ID, BridgeError
 from .jobs import DEFAULT_PAUSE_MS, Jobs, leer_llamadas
 
 PROTOCOL = "2025-06-18"
 SERVER = {"name": "dfemu", "version": __version__}
-RUN_TERMINAL = ("finished", "failed", "stopped", "canceled", "cancelled", "success", "completed")
+RUN_TERMINAL = ("finished", "finished with warnings", "failed", "must stop", "exceeded limit", "stopped",
+                "canceled", "cancelled", "success", "completed")
+# estados de run que son un fallo: se pide el log de debug y se diagnostica (docs: enum de `status`)
+RUN_FAILED = ("failed", "must stop", "exceeded limit")
+
+
+def _error_de_run(error: object) -> str:
+    """Un error de run en una línea: `code - title - message - detail` si existen; si no, el objeto tal cual."""
+    if isinstance(error, dict):
+        partes = [str(error[k]) for k in ("code", "title", "message", "detail") if error.get(k)]
+        if partes:
+            return redact.texto(" - ".join(partes), limite=400)
+    return redact.texto(json.dumps(error, ensure_ascii=False), limite=400)
+
+
 # id de app: 24 caracteres (formato clasico) o UUID (el que usa el tenant de pruebas)
 _ID_DE_APP = re.compile(r"(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 RISK_ENV = {"write": "DFEMU_MCP_ALLOW_WRITE", "execute": "DFEMU_MCP_ALLOW_EXECUTE",
             "destructive": "DFEMU_MCP_ALLOW_DESTRUCTIVE", "ui": "DFEMU_MCP_ALLOW_UI"}
+# processors cuyo `schemaEntityId` solo crea la interfaz: sin ella no se pueden crear por API
+UI_ONLY_PROCESSORS = frozenset({"pivot", "script"})
 
 
 def _app_id(it: dict[str, Any]) -> str:
@@ -86,7 +102,7 @@ GUIDE = {
         "`dfemu_connection_*`, `dfemu_file_*`, `dfemu_batch_*`); 4. `dfemu_knowledge_add` al aprender algo nuevo.\n"
         "Escritura solo en los espacios y prefijos de dfemu.local.json (por defecto sandbox y emu_). Las conexiones\n"
         "no se crean desde aqui. La interfaz web es opcional (DFEMU_MCP_ALLOW_UI=1). Modos: dataflow, script,\n"
-        "automate, conexiones, archivos, lotes, conocimiento, interfaz, usuario, docs, battery."
+        "automate, conexiones, impala, archivos, lotes, conocimiento, interfaz, usuario, docs, battery."
     ),
     "dataflow": (
         "Ciclo de un Data Flow:\n"
@@ -111,10 +127,12 @@ GUIDE = {
         "- el inventario de constructs del corpus esta en docs/banco-de-pruebas/05-cobertura-script.md."
     ),
     "automate": (
-        "Qlik Automate (ruta vigente `api/v1/workflows/automations`):\n"
+        "Qlik Automate (ruta vigente `workflows/automations`; la CLI antepone `/api`):\n"
         "- `dfemu_automation_list` lista las automatizaciones visibles (marca las escribibles).\n"
         "- antes de crear una, lee una existente con `dfemu_automation_show` y copia su forma de `workspace`.\n"
         "- `dfemu_automation_create` / `dfemu_automation_update` aceptan `workspace` como objeto o `workspace_file`.\n"
+        "- `dfemu_automation_template` crea una automatizacion desde `script_reload`, `dataflow_param` o `impala_writer`.\n"
+        "- un run no recibe inputs: fija los parametros `p_<clave>` con `dfemu_automation_set_params` y luego `dfemu_automation_run`.\n"
         "- `dfemu_automation_copy` y `dfemu_automation_delete` solo sobre objetos escribibles.\n"
         "- `dfemu_task_schedule` programa una tarea; una tarea deshabilitada no se puede arrancar."
     ),
@@ -132,11 +150,27 @@ GUIDE = {
         "- la forma de referencia de conexiones personales y de base de datos aun no esta medida: registrala con\n"
         "  `dfemu_knowledge_add` la primera vez que la uses."
     ),
+    "impala": (
+        "Impala por script (escribir y leer sin escribir Qlik a mano):\n"
+        "- la conexion la crea el usuario: `dfemu_connection_list` busca su `reference` y, si no existe,\n"
+        "  `dfemu_connection_request` guia al usuario. Nunca la inventes.\n"
+        "- `dfemu_impala_script {kind: writer, connection, table, source, mode, batch_rows}` genera el script que\n"
+        "  carga un archivo lib:// y lo escribe en una tabla `emu_*` (todas las columnas STRING, por lotes).\n"
+        "  Pasalo a una app con `dfemu_app_create` o `dfemu_script_set` y recargala con `dfemu_app_reload`.\n"
+        "- `kind: reader {connection, sql, store_to?}` ejecuta un SELECT o WITH; `store_to` guarda el resultado en\n"
+        "  un archivo lib:// `emu_*`. `kind: drop {connection, table}` borra una tabla `emu_*`.\n"
+        "- la tabla lleva un prefijo permitido (emu_ por defecto). El script se comprueba con `policy.check_sql`\n"
+        "  antes de subirse; una tabla por variable (Automate) lleva guarda en tiempo de ejecucion."
+    ),
     "archivos": (
         "Archivos (DataFiles del espacio):\n"
         "- `dfemu_file_list {space?, folder?, pattern?}` lista; solo la conexion DataFiles tiene listado por API.\n"
-        "- `dfemu_file_download {file, space?, folder?}` descarga a out/downloads/ (si la descarga exige el\n"
-        "  navegador, devuelve la accion del usuario: no la sustituyas por otra cosa).\n"
+        "- `dfemu_file_download {file? | lib? | connection+sql?, format?, max_rows?, confirm=true}` exporta a\n"
+        "  out/downloads/ (csv o parquet). La API no da los bytes de un DataFile: el motor recarga una app\n"
+        "  auxiliar `emu_dl_export` y exporta lo que lee (formatos numéricos y fechas son los de Qlik). Límite\n"
+        "  de filas: DFEMU_MAX_EXPORT_ROWS (200000).\n"
+        "- `dfemu_file_upload {path, name?, space?, overwrite?}` sube un CSV, Parquet, QVD, TXT o JSON a DataFiles.\n"
+        "  Sin `overwrite` no reemplaza un archivo existente.\n"
         "- `dfemu_file_preview {path, rows?, to_csv?}` muestra columnas y filas de un .qvd, .csv, .tsv o .parquet.\n"
         "  El emulador no lee QVD como fuente: solo se previsualiza."
     ),
@@ -326,15 +360,12 @@ class Tools:
         return GUIDE[mode]
 
     def status(self) -> str:
-        flows, files = self.remote(False).list_emu()
-        from . import automate
-
-        autos = automate.ls(self.bridge(False))
-        lines = ["objetos emu_ en el espacio de pruebas", "", "flujos:"]
+        flows, files, autos = self.remote(False).list_emu()
+        lines = ["objetos emu_ en los espacios permitidos", "", "flujos:"]
         lines += [f"- {f.name} ({f.app_id})" for f in flows] or ["- (ninguno)"]
         lines += ["", "archivos:"] + ([f"- {n}" for n in files] or ["- (ninguno)"])
         lines += ["", f"automatizaciones: {len(autos)}"]
-        lines += [f"- {a.get('name')} ({a.get('id')})" for a in autos] or ["- (ninguna)"]
+        lines += [f"- {a['name']} ({a['id']})" for a in autos] or ["- (ninguna)"]
         return "\n".join(lines)
 
     def flow_list(self, space: str = "") -> str:
@@ -457,6 +488,26 @@ class Tools:
         a = (automate.enable if enabled else automate.disable)(self.bridge(True), automation)
         return f"{a.get('name')}: {'habilitada' if enabled else 'deshabilitada'}"
 
+    def automation_template(self, template: str, name: str, params: dict[str, Any],
+                            space: str = "", script_template: str = "") -> str:
+        from . import automate, automate_templates
+
+        if not all(isinstance(v, str) for v in params.values()):
+            raise Failed("`params`: todos los valores deben ser texto")
+        steps = automate_templates.plantilla(template, params, script_template)
+        space_id = self.remote(False).space_id(space)
+        self._check_write(name, space_id, "el nombre de la automatizacion")
+        a = automate.new(self.bridge(True), name, automate_templates.build_workspace(steps), "", space_id)
+        return f"automatizacion creada: {a.get('name')} ({a.get('id')}) desde la plantilla {template}"
+
+    def automation_set_params(self, automation: str, params: dict[str, Any]) -> str:
+        from . import automate_templates
+
+        if not all(isinstance(v, str) for v in params.values()):
+            raise Failed("`params`: todos los valores deben ser texto")
+        a = automate_templates.set_params(self.bridge(True), automation, params)
+        return f"{a.get('name')}: parametros fijados ({', '.join(sorted(params)) or 'ninguno'})"
+
     # ----- ejecucion y borrado -----
     def automation_run(self, automation: str, context: str = "api", wait: bool = True,
                        timeout: float = 300) -> str:
@@ -472,14 +523,43 @@ class Tools:
         while True:
             runs = automate.runs(b, automation) or []
             cur = next((x for x in runs if x.get("id") == rid), runs[0] if runs else {})
-            status = str(cur.get("status") or "").lower()
+            status = str(cur.get("status") or "").lower().replace("_", " ")
             if not seen or seen[-1] != status:
                 seen.append(status)
                 self._progress(f"{automation}: {status}")
             if status in RUN_TERMINAL or time.monotonic() >= deadline:
                 break
             time.sleep(2)
-        return f"ejecucion {rid}: {' / '.join(seen) or 'sin estado'}"
+        resumen = f"ejecucion {rid}: {' / '.join(seen) or 'sin estado'}"
+        if status in RUN_FAILED:
+            return resumen + "\n" + self._run_fallido(b, automation, rid)
+        return resumen
+
+    def _run_fallido(self, b: Any, automation: str, rid: str) -> str:
+        """Error del run, primeras líneas del log de debug y diagnóstico (todo redactado)."""
+        from . import automate
+
+        errores = [f"error del run: {_error_de_run(e)}"
+                   for e in automate.run_get(b, automation, rid).get("error") or []]
+        lineas = list(errores) or ["error del run: ninguno en la respuesta"]
+        redactadas: list[str] = []
+        try:
+            debug = automate.run_debug(b, automation, rid)
+        except BridgeError as e:
+            lineas.append(f"debug: no disponible ({redact.texto(e)})")
+        else:
+            if debug:
+                redactadas = [redact.texto(linea, limite=500) for linea in str(debug["log"]).splitlines()]
+                lineas.append("debug (primeras 15 lineas):")
+                lineas.extend(redactadas[:15])
+            else:
+                lineas.append("debug: sin log (la API responde 404 para este run)")
+        diagnosticos = diagnose.diagnose("\n".join([*errores, *redactadas]))
+        if any(d.necesita_usuario for d in diagnosticos):
+            pregunta = next(d.pregunta for d in diagnosticos if d.necesita_usuario)
+            lineas.insert(0, f"{USER_ACTION}: {pregunta}")
+        lineas.extend(f"diagnostico: {d.causa}. arreglo: {d.arreglo}" for d in diagnosticos)
+        return "\n".join(lineas)
 
     def automation_runs(self, automation: str) -> str:
         from . import automate
@@ -542,15 +622,21 @@ class Tools:
         line = f"{ref.name}: {status}" + (f" {codes}" if codes else "") + f" ({len(graph.get('nodes') or [])} nodos)"
         return line + (f"\n{nota}" if nota else "") + f"\ncopia previa: {copia}"
 
+    def _sin_interfaz(self, tipo: str) -> None:
+        if tipo in UI_ONLY_PROCESSORS and self.env.get("DFEMU_MCP_ALLOW_UI", "0") != "1":
+            raise Failed(f"el processor `{tipo}` necesita la interfaz (schemaEntityId) y está desactivado; "
+                         "ver docs/banco-de-pruebas/07-limitaciones-ui.md o activa DFEMU_MCP_ALLOW_UI=1")
+
     def flow_add_node(self, flow: str, type: str, after: str, config: dict | None = None, label: str = "",
                       feed: dict | None = None) -> str:
         from . import flowctl
 
-        ref, dump, graph = self._graph_of(flow)
         ctype = next((k for k, s in flowctl.PROCESSORS.items() if type in (k, s.get("palette"))), None)
         if ctype is None:  # el catalogo es lo medido: un tipo inventado solo gasta una llamada
             conocidos = ", ".join(sorted(flowctl.PROCESSORS))
             raise Failed(f"processor `{type}` desconocido; usa uno del catalogo: {conocidos}")
+        self._sin_interfaz(ctype)
+        ref, dump, graph = self._graph_of(flow)
         nuevo = flowctl.add_node(graph, ctype, after, label or flowctl.PROCESSORS.get(ctype, {}).get("label", ctype),
                                  config or {}, feed or {})
         insertado = [n for n in nuevo["nodes"] if n["id"] not in {x["id"] for x in graph["nodes"]}]
@@ -589,6 +675,7 @@ class Tools:
             tipo = str(paso.get("type") or "")
             if tipo not in flowctl.PROCESSORS:
                 raise Failed(f"tipo de processor desconocido `{tipo}`; usa uno del catalogo (dfemu_processors)")
+            self._sin_interfaz(tipo)
         remoto = self.remote(True)
         space_id = remoto.space_id(str(spec.get("space") or ""))
         self._check_write(nombre, space_id, "el flujo nuevo")
@@ -1128,27 +1215,72 @@ class Tools:
                           f"{it.get('modifiedDate', '')} id={it.get('id')}")
         return "\n".join(lineas) or "sin archivos"
 
-    def file_download(self, file: str, space: str = "", folder: str = "") -> str:
+    def file_download(self, file: str = "", space: str = "", folder: str = "", lib: str = "",
+                      connection: str = "", sql: str = "", format: str = "csv",
+                      max_rows: int | None = None) -> str:
         from . import datafiles
 
-        b = self.bridge(False)
-        remote = self.remote(False)
-        sid = remote.space_id(space)
-        try:
+        if format not in datafiles.FORMATOS:
+            raise Failed(f"format no admitido `{format}`: usa csv o parquet")
+        origenes = sum([bool(file), bool(lib), bool(connection or sql)])
+        if origenes != 1 or (bool(connection) != bool(sql)):
+            raise Failed("pasa `file`, `lib` o `connection`+`sql`")
+        b = self.bridge(True)
+        remote = self.remote(True)
+        destino_dir = self.root / "out" / "downloads"
+        destino_dir.mkdir(parents=True, exist_ok=True)
+        if file:
+            sid = remote.space_id(space)
             meta = datafiles.resolve(b, remote.datafiles_connection(sid), file, folder)
-            destino_dir = self.root / "out" / "downloads"
-            destino_dir.mkdir(parents=True, exist_ok=True)
-            destino = datafiles.download(b, meta, destino_dir)
-        except datafiles.NecesitaNavegador as e:
-            raise Denied(f"{USER_ACTION}: este archivo solo se descarga con la interfaz: activa "
-                         f"DFEMU_MCP_ALLOW_UI=1 (con Chrome atado con playwright-cli) o descárgalo tú desde "
-                         f"el catálogo de Qlik Cloud y avísame ({redact.texto(str(e))})") from e
-        return (f"{meta.get('name')} -> out/downloads/{destino.name} ({_humano(meta.get('size'))})\n"
+            origen = str(meta.get("name"))
+            resultado = datafiles.download(b, remote, meta, destino_dir, format, sid, max_rows)
+            filas, columnas, ruta = resultado.rows, resultado.columns, resultado.path
+        else:
+            fuente: datafiles.Source = {"lib": lib} if lib else {"sql": sql, "connection": connection}
+            origen = lib or f"sql en {connection}"
+            base = (lib.replace(":", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0] if lib else "consulta") or "consulta"
+            nombre = "".join(c if c.isalnum() or c in "-_" else "_" for c in base)
+            resultado = datafiles.engine_export(b, remote, fuente, destino_dir / f"{nombre}.{format}", max_rows)
+            filas, columnas, ruta = resultado.rows, resultado.columns, resultado.path
+        return (f"{origen} -> out/downloads/{ruta.name} ({filas} filas, {len(columnas)} columnas)\n"
                 "usa dfemu_file_preview para verlo")
+
+    def file_upload(self, path: str, name: str = "", space: str = "", overwrite: bool = False) -> str:
+        from . import datafiles
+
+        local = self._ruta(path)
+        if not local.is_file():
+            raise Failed(f"no existe el archivo local `{path}`")
+        nombre = name or local.name
+        b = self.bridge(True)
+        remote = self.remote(True)
+        sid = remote.space_id(space)
+        self._check_write(nombre, sid, "el archivo")
+        meta = datafiles.upload(b, remote, local, nombre, sid, overwrite)
+        return f"subido {meta.get('name', nombre)} (id={meta.get('id')}) al espacio de DataFiles"
 
     def _ruta(self, path: str) -> Path:
         p = Path(path)
         return p if p.is_absolute() else self.root / p
+
+    def impala_script(self, kind: str, connection: str, table: str = "", source: str = "", sql: str = "",
+                      store_to: str = "", mode: str = "create", database: str = "default",
+                      batch_rows: int = 500) -> str:
+        from . import impala
+
+        if kind == "writer":
+            if not table or not source:
+                raise Failed("writer necesita `table` y `source` (lib://)")
+            return impala.writer_script(connection, table, source, mode, database, batch_rows)
+        if kind == "reader":
+            if not sql:
+                raise Failed("reader necesita `sql` (SELECT o WITH)")
+            return impala.reader_script(connection, sql, store_to)
+        if kind == "drop":
+            if not table:
+                raise Failed("drop necesita `table`")
+            return impala.drop_script(connection, table, database)
+        raise Failed(f"kind no válido `{kind}`: usa writer, reader o drop")
 
     def file_preview(self, path: str, rows: int = 20, to_csv: bool = False) -> str:
         from . import qvd
@@ -1206,6 +1338,16 @@ class Tools:
             + (f" (origen: {e['origen']})" if e.get("origen") else "")
             for e in encontradas
         )
+
+    def diagnose_error(self, error: str, tool: str = "") -> str:
+        """Diagnóstico de un error sin registrarlo: causa, arreglo, si hace falta el usuario y lo ya sabido."""
+        texto = redact.texto(error)
+        diagnosticos = diagnose.diagnose(texto)
+        acciones = [f"{USER_ACTION}: {d.pregunta}" for d in diagnosticos if d.necesita_usuario]
+        firma = knowledge.signature(tool, texto) if tool else None
+        cabecera = [f"firma: {firma}"] if firma is not None else []
+        lineas = [*acciones, *cabecera, *_lineas_diagnostico(diagnosticos), *_lineas_saber(self.state_dir, texto, firma)]
+        return "\n".join(lineas) if lineas else "sin diagnóstico conocido para este error"
 
     def knowledge_promote(self, ids: list[str]) -> str:
         return knowledge.promote(self.state_dir, ids)
@@ -1272,7 +1414,8 @@ class Tools:
 
         activa = self.env.get("DFEMU_MCP_ALLOW_UI", "0") == "1"
         lineas = [
-            "interfaz: activa" if activa else "interfaz: apagada (DFEMU_MCP_ALLOW_UI=1 la activa)",
+            "interfaz: activa" if activa else
+            "interfaz: desactivada (DFEMU_MCP_ALLOW_UI=1 la activa; limitaciones en docs/banco-de-pruebas/07-limitaciones-ui.md)",
             f"playwright-cli: {'en el PATH' if shutil.which('playwright-cli') else 'no encontrado'}",
             f"sesion: {flowctl.SESSION}",
         ]
@@ -1316,6 +1459,26 @@ class Tools:
         return flowctl.capture(action, only, out)
 
 
+def _lineas_diagnostico(diagnosticos: list[diagnose.Known]) -> list[str]:
+    return [f"diagnostico: {d.causa}. arreglo: {d.arreglo}" for d in diagnosticos]
+
+
+def _lineas_saber(state_dir: Path, texto: str, firma: str | None) -> list[str]:
+    """Lo que ya se sabe de este error: su solución guardada y hasta dos entradas que comparten sus códigos."""
+    lineas: list[str] = []
+    if firma is not None:
+        conocida = knowledge.solution(state_dir, firma)
+        if conocida is not None:
+            cuerpo = redact.texto(str(conocida["body"])[:300])
+            lineas.append(f"solucion conocida ({conocida['origen']}): {conocida['title']}: {cuerpo}")
+    codigos = diagnose.codigos(texto)
+    if codigos:
+        relacionadas = knowledge.search(state_dir, " ".join(codigos), limit=3)
+        lineas += [f"relacionado ({e['origen']}): {e['title']}" for e in relacionadas
+                   if e.get("signature") != firma][:2]
+    return lineas
+
+
 def _schema(props: dict, required: list[str] | None = None) -> dict:
     return {"type": "object", "properties": props, "required": required or [], "additionalProperties": False}
 
@@ -1350,6 +1513,17 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
         ["name"]), "automation_create"),
     "dfemu_automation_set_enabled": ("write", "Habilita o deshabilita una automatizacion emu_.", _schema(
         {"automation": _S, "enabled": _B}, ["automation"]), "automation_set_enabled"),
+    "dfemu_automation_template": ("write",
+                                  "Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_param, impala_writer).",
+                                  _schema({"template": {"type": "string",
+                                                        "enum": ["script_reload", "dataflow_param", "impala_writer"]},
+                                           "name": _S, "space": _S, "params": {"type": "object"},
+                                           "script_template": _S}, ["template", "name", "params"]),
+                                  "automation_template"),
+    "dfemu_automation_set_params": ("write",
+                                    "Fija los parametros p_<clave> de una automatizacion emu_ creada desde plantilla.",
+                                    _schema({"automation": _S, "params": {"type": "object"}},
+                                            ["automation", "params"]), "automation_set_params"),
     "dfemu_automation_runs": ("read", "Ejecuciones de una automatizacion.", _schema(
         {"automation": _S}, ["automation"]), "automation_runs"),
     "dfemu_automation_run": ("execute",
@@ -1461,10 +1635,19 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
         "connection_request"),
     "dfemu_file_list": ("read", "Archivos de DataFiles del espacio (filtro por carpeta o patrón).", _schema(
         {"space": _S, "folder": _S, "pattern": _S, "limit": _I}), "file_list"),
-    "dfemu_file_download": ("read", "Descarga un archivo de DataFiles a out/downloads.", _schema(
-        {"file": _S, "space": _S, "folder": _S}, ["file"]), "file_download"),
+    "dfemu_file_download": ("execute", "Exporta un DataFile o una consulta a out/downloads por el motor (exige confirm).",
+                            _schema({"file": _S, "space": _S, "folder": _S, "lib": _S, "connection": _S, "sql": _S,
+                                     "format": {"type": "string", "enum": ["csv", "parquet"], "default": "csv"},
+                                     "max_rows": _I, "confirm": _B}), "file_download"),
+    "dfemu_file_upload": ("write", "Sube un archivo local a DataFiles (solo objetos emu_).", _schema(
+        {"path": _S, "name": _S, "space": _S, "overwrite": _B}, ["path"]), "file_upload"),
     "dfemu_file_preview": ("local", ("Primeras filas de un QVD, CSV, TSV o Parquet; `to_csv` escribe el completo."),
                            _schema({"path": _S, "rows": _I, "to_csv": _B}, ["path"]), "file_preview"),
+    "dfemu_impala_script": ("local", ("Genera el script Qlik para escribir (writer), leer (reader) o borrar (drop) una "
+                                      "tabla de Impala. No lo ejecuta: pásalo a una app con dfemu_script_set."), _schema(
+        {"kind": {"type": "string", "enum": ["writer", "reader", "drop"]}, "connection": _S, "table": _S, "source": _S,
+         "sql": _S, "store_to": _S, "mode": {"type": "string", "enum": ["create", "replace", "append"]},
+         "database": _S, "batch_rows": _I}, ["kind", "connection"]), "impala_script"),
     "dfemu_knowledge_add": ("local", "Guarda un error, receta, hallazgo o preferencia propios (local, sin tenant).", _schema(
         {"kind": {"type": "string", "enum": ["error", "receta", "hallazgo", "objeto", "preferencia"]},
          "topic": _S, "title": _S, "body": _S, "tags": {"type": "array", "items": {"type": "string"}}, "fixes": _S},
@@ -1474,6 +1657,9 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
     "dfemu_knowledge_promote": ("local", ("Pasa entradas útiles a la skill qlik-aprendido, redactadas "
                                           "(revisar el diff antes de commitear)."), _schema(
         {"ids": {"type": "array", "items": {"type": "string"}}}, ["ids"]), "knowledge_promote"),
+    "dfemu_diagnose": ("local", ("Diagnostica un error de Qlik o de dfemu: causa, arreglo, si hace falta preguntar "
+                                 "al usuario y lo ya guardado que se parece. No registra nada."), _schema(
+        {"error": _S, "tool": _S}, ["error"]), "diagnose_error"),
     "dfemu_inventory": ("read", "Inventario del espacio (o de todos): conexiones, flujos, apps y automatizaciones.",
                         _schema({"space": _S}), "inventory"),
     "dfemu_doctor": ("read", "Diagnóstico de campo; `online=true` añade una lectura del tenant.", _schema(
@@ -1528,18 +1714,17 @@ class Server:
         return {"content": [{"type": "text", "text": texto}], "isError": True}
 
     def _con_firma(self, name: str, detalle: str) -> str:
-        """Firma del error y, si ya hay una solución guardada para ella, se añade. Nunca tumba la llamada."""
+        """Texto de error para el cliente: la acción del usuario si hace falta (primera línea), el error, la firma,
+        el diagnóstico y lo ya sabido. Si el conocimiento falla, sale el diagnóstico sin él."""
+        diagnosticos = diagnose.diagnose(detalle)
+        acciones = [f"{USER_ACTION}: {d.pregunta}" for d in diagnosticos if d.necesita_usuario]
         try:
-            entrada = knowledge.record_error(self.state_dir, name, detalle)
-            firma = str(entrada["signature"])
-            conocida = knowledge.solution(self.state_dir, firma)
+            firma: str | None = str(knowledge.record_error(self.state_dir, name, detalle)["signature"])
+            saber = _lineas_saber(self.state_dir, detalle, firma)
         except OSError:
-            return detalle
-        texto = f"{detalle}\nfirma: {firma}"
-        if conocida is not None:
-            cuerpo = redact.texto(str(conocida["body"])[:300])
-            texto += f"\nsolucion conocida ({conocida['id']}): {conocida['title']}: {cuerpo}"
-        return texto
+            firma, saber = None, []
+        cabecera = [f"firma: {firma}"] if firma is not None else []
+        return "\n".join([*acciones, f"error: {detalle}", *cabecera, *_lineas_diagnostico(diagnosticos), *saber])
 
     # ----- permisos y auditoria -----
     def check(self, name: str, args: dict) -> str:
@@ -1591,18 +1776,21 @@ class Server:
         except Denied as e:
             return self._fallo(name, risk, started, f"error: {redact.texto(e)}")
         except (Failed, TypeError, ValueError) as e:
-            return self._fallo(name, risk, started, f"error: {self._con_firma(name, redact.texto(e))}")
+            return self._fallo(name, risk, started, self._con_firma(name, redact.texto(e)))
         except Exception as e:  # noqa: BLE001 - el cliente ve el fallo, no la traza
             from .bridge import DryRun
 
             if isinstance(e, DryRun):  # simulacro: no se escribio nada
                 self.audit(name, risk, True, int((time.monotonic() - started) * 1000))
                 return _text(f"simulado: {e.method} {e.path} (activa las escrituras con DFEMU_MCP_APPLY=1)")
-            texto = f"error: {type(e).__name__}: {self._con_firma(name, redact.texto(e))}"
-            return self._fallo(name, risk, started, texto)
+            detalle = f"{type(e).__name__}: {redact.texto(e)}"
+            return self._fallo(name, risk, started, self._con_firma(name, detalle))
 
     def list_tools(self) -> list[dict]:
-        return [{"name": n, "description": d, "inputSchema": s} for n, (_r, d, s, _m) in REGISTRY.items()]
+        # las herramientas de interfaz no se anuncian mientras DFEMU_MCP_ALLOW_UI no esta a 1 (check() las niega igual)
+        ui = self.env.get("DFEMU_MCP_ALLOW_UI", "0") == "1"
+        return [{"name": n, "description": d, "inputSchema": s}
+                for n, (riesgo, d, s, _m) in REGISTRY.items() if ui or riesgo != "ui"]
 
     # ----- protocolo -----
     def handle(self, msg: dict) -> dict | None:
@@ -1844,7 +2032,7 @@ def prompt_text(name: str, args: dict) -> str:
         return (
             f"Archivo: {args.get('archivo') or 'el que corresponda'}.\n\n"
             "1. `dfemu_file_list` con pattern o folder.\n"
-            "2. `dfemu_file_download` con el nombre o el id.\n"
+            "2. `dfemu_file_download` con el nombre (`confirm=true`; recarga el motor de una app auxiliar).\n"
             "3. `dfemu_file_preview` con la ruta descargada; `to_csv=true` escribe el completo.\n"
             "Si una respuesta empieza por ACCION DEL USUARIO NECESARIA, transmítela tal cual."
         )

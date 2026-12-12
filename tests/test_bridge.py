@@ -182,6 +182,35 @@ def test_body_roundtrips_utf8(tmp_path):
     assert b.post("v1/apps", body) == body
 
 
+def test_script_set_comprueba_el_script_antes_de_la_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(policy, "CONFIG", str(tmp_path / "dfemu.local.json"))
+    routes = {
+        ("GET", "v1/apps/A"): {"attributes": {"name": "emu_x", "spaceId": SB}},
+        ("CLI", "app script set"): (0, "", ""),
+    }
+    b, runner = make(routes, tmp_path, apply=True)
+    with pytest.raises(SafetyError, match="la tabla `ventas`"):
+        b.script_set("A", "SQL INSERT INTO default.ventas VALUES (1);")
+    assert runner.calls == []
+
+
+def test_reload_rechaza_script_vigente_que_escribe_fuera(tmp_path, monkeypatch):
+    monkeypatch.setattr(policy, "CONFIG", str(tmp_path / "dfemu.local.json"))
+    routes = {
+        ("GET", "v1/apps/A"): {"attributes": {"name": "emu_x", "spaceId": SB}},
+        ("GET", "v1/apps/A/scripts/current"): {"script": "SQL INSERT INTO default.ventas VALUES (1);"},
+        ("POST", "v1/reloads"): {"id": "R"},
+    }
+    b, runner = make(routes, tmp_path, apply=True)
+    with pytest.raises(SafetyError, match="la tabla `ventas`"):
+        b.post("v1/reloads", {"appId": "A"})
+    assert not writes(runner)
+
+    routes[("GET", "v1/apps/A/scripts/current")] = {"script": "SQL SELECT 1;"}
+    b, runner = make(routes, tmp_path, apply=True)
+    assert b.post("v1/reloads", {"appId": "A"}) == {"id": "R"}
+
+
 def test_script_set_requires_emu_app(tmp_path):
     routes = {
         ("GET", "v1/apps/A"): {"attributes": {"name": "fundamentos", "spaceId": SB}},
@@ -196,6 +225,66 @@ def test_script_set_requires_emu_app(tmp_path):
     b, runner = make(routes, tmp_path, apply=True)
     b.script_set("A", "SELECT 1; -- μ")
     assert ("CLI", "app script set", "SELECT 1; -- μ") in runner.calls
+
+
+CONEXION_ID = "b" * 24
+
+
+def _subida(tmp_path, nombre="emu_ventas.csv"):
+    local = tmp_path / nombre
+    local.write_text("a\n1\n", encoding="utf-8")
+    return str(local)
+
+
+def test_upload_datafile_sin_apply_simula_y_no_toca_el_tenant(tmp_path):
+    local = _subida(tmp_path)
+    b, runner = make({}, tmp_path, apply=False)
+    with pytest.raises(DryRun):
+        b.upload_datafile(local, "emu_ventas.csv", CONEXION_ID, SB)
+    assert runner.calls == []
+
+
+def test_upload_datafile_create_usa_resumable_y_json(tmp_path):
+    local = _subida(tmp_path)
+    vistos = []
+
+    def runner(args):
+        vistos.append(args)
+        return 0, '{"id": "f1", "name": "emu_ventas.csv"}', ""
+
+    b = Bridge(runner=runner, apply=True, audit_path=str(tmp_path / "audit.jsonl"))
+    assert b.upload_datafile(local, "emu_ventas.csv", CONEXION_ID, SB) == {"id": "f1", "name": "emu_ventas.csv"}
+    assert vistos == [["data-file", "create", "--name", "emu_ventas.csv", "--connectionId", CONEXION_ID,
+                       "--file", local, "--resumable", "--json"]]
+
+
+def test_upload_datafile_update_pasa_el_id_posicional(tmp_path):
+    local = _subida(tmp_path)
+    vistos = []
+
+    def runner(args):
+        vistos.append(args)
+        return 0, '{"id": "f1"}', ""
+
+    b = Bridge(runner=runner, apply=True, audit_path=str(tmp_path / "audit.jsonl"))
+    b.upload_datafile(local, "emu_ventas.csv", CONEXION_ID, SB, file_id="f1")
+    assert vistos == [["data-file", "update", "f1", "--file", local, "--connectionId", CONEXION_ID, "--json"]]
+
+
+def test_upload_datafile_nombre_sin_prefijo_se_rechaza(tmp_path):
+    local = _subida(tmp_path, nombre="ventas.csv")
+    b, runner = make({}, tmp_path, apply=True)
+    with pytest.raises(SafetyError):
+        b.upload_datafile(local, "ventas.csv", CONEXION_ID, SB)
+    assert runner.calls == []
+
+
+def test_upload_datafile_extension_no_admitida(tmp_path):
+    local = _subida(tmp_path, nombre="emu_x.exe")
+    b, runner = make({}, tmp_path, apply=True)
+    with pytest.raises(BridgeError, match="extensión"):
+        b.upload_datafile(local, "emu_x.exe", CONEXION_ID, SB)
+    assert runner.calls == []
 
 
 def test_cli_read_rejects_other_commands(tmp_path):

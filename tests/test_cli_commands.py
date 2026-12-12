@@ -31,6 +31,30 @@ def codigo(argv):
     return exc.value.code
 
 
+def test_flow_e_ui_estan_apagados_sin_opt_in(monkeypatch, capsys):
+    monkeypatch.delenv("DFEMU_ALLOW_UI", raising=False)
+    monkeypatch.delenv("DFEMU_MCP_ALLOW_UI", raising=False)
+    assert cli.main(["ui", "state"]) == 2
+    assert cli.main(["flow", "show", "emu_demo"]) == 2
+    assert "DFEMU_ALLOW_UI=1" in capsys.readouterr().err
+
+
+def test_flow_types_no_necesita_la_interfaz(monkeypatch):
+    monkeypatch.delenv("DFEMU_ALLOW_UI", raising=False)
+    monkeypatch.delenv("DFEMU_MCP_ALLOW_UI", raising=False)
+    assert cli.main(["flow", "types"]) == 0
+
+
+@pytest.mark.parametrize("variable", ["DFEMU_ALLOW_UI", "DFEMU_MCP_ALLOW_UI"])
+def test_la_variable_de_opt_in_deja_pasar_ui(monkeypatch, variable):
+    from emulator import uictl
+    monkeypatch.delenv("DFEMU_ALLOW_UI", raising=False)
+    monkeypatch.delenv("DFEMU_MCP_ALLOW_UI", raising=False)
+    monkeypatch.setenv(variable, "1")
+    monkeypatch.setattr(uictl, "main", lambda argv: 0)
+    assert cli.main(["ui", "state"]) == 0
+
+
 def test_task_ls_lista_las_tareas(monkeypatch, puente, capsys):
     monkeypatch.setattr(tasks, "list_tasks", lambda b, app: [{"id": "t1", "enabled": True, "name": "emu_diaria"}])
     assert codigo(["task", "ls", "app1"]) == 0
@@ -261,7 +285,7 @@ def test_cleanup_sin_objetos_lo_dice(monkeypatch, capsys):
             pass
 
         def list_emu(self):
-            return [], []
+            return [], [], []
 
     monkeypatch.setattr(cli, "Remote", Remoto)
     monkeypatch.setattr(cli, "make_bridge", lambda apply=False: object())
@@ -277,13 +301,17 @@ def test_cleanup_simula_y_luego_borra(monkeypatch, capsys):
             pass
 
         def list_emu(self):
-            return [type("R", (), {"name": "emu_x", "app_id": "a" * 24})()], ["emu_x.csv"]
+            return ([type("R", (), {"name": "emu_x", "app_id": "a" * 24})()], ["emu_x.csv"],
+                    [{"id": "b" * 36, "name": "emu_auto"}])
 
         def discard(self, app_id):
             borradas.append(app_id)
 
         def discard_files(self, files):
             borradas.append(tuple(files))
+
+        def discard_automation(self, automation_id):
+            borradas.append(automation_id)
 
     monkeypatch.setattr(cli, "Remote", Remoto)
     monkeypatch.setattr(cli, "make_bridge", lambda apply=False: object())
@@ -292,8 +320,8 @@ def test_cleanup_simula_y_luego_borra(monkeypatch, capsys):
     assert borradas == []
 
     assert cli.main(["cleanup", "--apply"]) == 0
-    assert "borrados: 1 app(s), 1 archivo(s)" in capsys.readouterr().out
-    assert borradas == ["a" * 24, ("emu_x.csv",)]
+    assert "borrados: 1 app(s), 1 archivo(s), 1 automatización(es)" in capsys.readouterr().out
+    assert borradas == ["a" * 24, ("emu_x.csv",), "b" * 36]
 
 
 def test_cleanup_perdona_la_entrada_obsoleta_del_indice(monkeypatch, capsys):
@@ -302,7 +330,7 @@ def test_cleanup_perdona_la_entrada_obsoleta_del_indice(monkeypatch, capsys):
             pass
 
         def list_emu(self):
-            return [type("R", (), {"name": "emu_x", "app_id": "a" * 24})()], []
+            return [type("R", (), {"name": "emu_x", "app_id": "a" * 24})()], [], []
 
         def discard(self, app_id):
             raise BridgeError("404 Not Found")

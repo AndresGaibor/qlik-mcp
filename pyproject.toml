@@ -51,7 +51,7 @@ packages = ["emulator"]
 version = {attr = "emulator._version.__version__"}
 
 [tool.setuptools.package-data]
-emulator = ["processors.json", "py.typed"]
+emulator = ["processors.json", "py.typed", "automate_blocks.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

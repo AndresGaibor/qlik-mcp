@@ -31,10 +31,11 @@ class Ref:
 class Remoto:
     """Doble de `Remote`: solo lo que usan las herramientas que se prueban aqui."""
 
-    def __init__(self, flows=None, emu=None, files=None, graph=None, error=None):
+    def __init__(self, flows=None, emu=None, files=None, graph=None, error=None, autos=None):
         self.flows = flows or []
         self.emu = emu or self.flows
         self.files = files or []
+        self.autos = autos or []
         self.graph = graph or {"nodes": [], "edges": []}
         self.error = error
         self.create = Ref
@@ -45,7 +46,7 @@ class Remoto:
         return self.flows
 
     def list_emu(self):
-        return self.emu, self.files
+        return self.emu, self.files, self.autos
 
     def find(self, name):
         for f in self.flows:
@@ -77,16 +78,14 @@ def tools(**kw):
                      bridge_factory=lambda apply: BridgeStub()), remoto
 
 
-def test_status_cuenta_flujos_archivos_y_automatizaciones(monkeypatch):
-    t, _ = tools(flows=[Ref("emu_uno")], files=["emu_a.csv"])
-    monkeypatch.setattr("emulator.automate.ls", lambda b: [{"name": "emu_auto", "id": "x"}])
+def test_status_cuenta_flujos_archivos_y_automatizaciones():
+    t, _ = tools(flows=[Ref("emu_uno")], files=["emu_a.csv"], autos=[{"name": "emu_auto", "id": "x"}])
     salida = t.status()
     assert "emu_uno" in salida and "emu_a.csv" in salida and "automatizaciones: 1" in salida
 
 
-def test_status_sin_nada_lo_dice(monkeypatch):
+def test_status_sin_nada_lo_dice():
     t, _ = tools()
-    monkeypatch.setattr("emulator.automate.ls", lambda b: [])
     salida = t.status()
     assert "- (ninguno)" in salida and "- (ninguna)" in salida and "archivos:" in salida
 

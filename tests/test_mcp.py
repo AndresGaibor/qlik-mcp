@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -81,7 +82,7 @@ def test_tools_list_has_the_guide_and_valid_schemas():
     tools = srv.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
     names = [t["name"] for t in tools]
     assert "dfemu_guide" in names and "dfemu_flow_push" in names
-    assert names == sorted(mcp.REGISTRY) or set(names) == set(mcp.REGISTRY)
+    assert set(names) == {n for n, (riesgo, *_r) in mcp.REGISTRY.items() if riesgo != "ui"}
     for t in tools:
         assert t["inputSchema"]["type"] == "object"
         assert t["description"]
@@ -233,6 +234,35 @@ def test_ui_is_blocked_without_explicit_opt_in(tmp_path):
     assert resp["isError"] and "DFEMU_MCP_ALLOW_UI=1" in text(resp)
 
 
+UI_TOOLS = {"dfemu_ui", "dfemu_ui_open", "dfemu_ui_capture"}
+
+
+def test_las_herramientas_de_interfaz_no_se_anuncian_sin_opt_in(tmp_path):
+    srv, _ = server(tmp_path)
+    resp = srv.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    nombres = {t["name"] for t in resp["result"]["tools"]}
+    assert not UI_TOOLS & nombres
+    assert "dfemu_ui_status" in nombres  # solo lectura: sigue visible
+
+
+def test_las_herramientas_de_interfaz_se_anuncian_con_opt_in(tmp_path):
+    srv, _ = server(tmp_path, env={"DFEMU_MCP_ALLOW_UI": "1"})
+    nombres = {t["name"] for t in srv.list_tools()}
+    assert nombres >= UI_TOOLS
+
+
+def test_ui_status_dice_que_la_interfaz_esta_desactivada(tmp_path):
+    srv, _ = server(tmp_path)
+    out = text(call(srv, "dfemu_ui_status"))
+    assert out.startswith("interfaz: desactivada (DFEMU_MCP_ALLOW_UI=1 la activa")
+    assert "docs/banco-de-pruebas/07-limitaciones-ui.md" in out
+
+
+def test_el_documento_de_limitaciones_que_citan_los_mensajes_existe():
+    doc = Path(__file__).resolve().parents[1] / "docs" / "banco-de-pruebas" / "07-limitaciones-ui.md"
+    assert doc.is_file()
+
+
 def test_destructive_needs_confirm_even_when_allowed(tmp_path):
     srv, _ = server(tmp_path, env={"DFEMU_MCP_ALLOW_DESTRUCTIVE": "1"})
     assert call(srv, "dfemu_automation_delete", automation=NEW)["isError"]
@@ -261,6 +291,56 @@ def test_unknown_tool_is_an_error(tmp_path):
     srv, _ = server(tmp_path)
     resp = call(srv, "dfemu_no_existe")
     assert resp["isError"] and "desconocida" in text(resp)
+
+
+def test_error_de_conexion_pide_al_usuario_antes_que_el_detalle(tmp_path, monkeypatch):
+    srv, _ = server(tmp_path)
+
+    def falla(ids):
+        raise ValueError("Connection not found: Cloudera_Impala")
+
+    monkeypatch.setattr(srv.tools, "knowledge_promote", falla)
+    lineas = text(call(srv, "dfemu_knowledge_promote", ids=["k-1"])).splitlines()
+    assert lineas[0].startswith(mcp.USER_ACTION + ": falta una conexión")
+    assert any(linea.startswith("error: ") for linea in lineas)
+
+
+def test_error_transitorio_lleva_diagnostico_y_no_pide_al_usuario(tmp_path, monkeypatch):
+    srv, _ = server(tmp_path)
+
+    def falla(ids):
+        raise RuntimeError("RELOADS-010 fallo transitorio")
+
+    monkeypatch.setattr(srv.tools, "knowledge_promote", falla)
+    salida = text(call(srv, "dfemu_knowledge_promote", ids=["k-1"]))
+    assert "diagnostico: " in salida
+    assert "firma: " in salida
+    assert mcp.USER_ACTION not in salida
+
+
+def test_el_error_redacta_host_y_relaciona_entradas_con_el_mismo_codigo(tmp_path, monkeypatch):
+    from emulator import knowledge
+
+    host = "miempresa.us.qlikcloud.com"
+    knowledge.add(tmp_path, "receta", "general", "RELOADS-010 en recargas", "reintenta la recarga")
+    srv, _ = server(tmp_path)
+
+    def falla(ids):
+        raise ValueError(f"RELOADS-010 en https://{host}")
+
+    monkeypatch.setattr(srv.tools, "knowledge_promote", falla)
+    salida = text(call(srv, "dfemu_knowledge_promote", ids=["k-1"]))
+    assert host not in salida
+    assert "relacionado (local): RELOADS-010 en recargas" in salida
+
+
+def test_dfemu_diagnose_no_registra_nada(tmp_path):
+    from emulator import knowledge
+
+    srv, _ = server(tmp_path)
+    salida = text(srv.call("dfemu_diagnose", {"error": "Connection not found: X", "tool": "dfemu_script_set"}))
+    assert salida.startswith(mcp.USER_ACTION)
+    assert knowledge._leer(tmp_path) == []
 
 
 def test_la_tabla_de_docs_sale_del_registro():

@@ -6,7 +6,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from emulator import cli  # noqa: E402
+from emulator import cli, policy  # noqa: E402
 from emulator.bridge import Bridge, BridgeError, DryRun, SafetyError  # noqa: E402
 from emulator.remote import BASE_APP_ID, Clone, FlowRef, Remote, UnsupportedGraph  # noqa: E402
 from fakes import FakeRunner  # noqa: E402
@@ -25,6 +25,14 @@ ITEMS = [
 ]
 DATAFLOW = {"id": DF, "name": "fundamentos", "graph": {"nodes": [1, 2, 3]}}
 SCRIPT = "LOAD DISTINCT * FROM x;"
+AUTO = "00000000-0000-0000-0000-0000000000a1"
+AUTO_OTRA = "00000000-0000-0000-0000-0000000000a2"
+
+
+@pytest.fixture(autouse=True)
+def _sin_politica_local(tmp_path, monkeypatch):
+    # dfemu.local.json puede traer write_spaces del usuario: estas pruebas fijan solo el espacio de pruebas
+    monkeypatch.setattr(policy, "CONFIG", str(tmp_path / "sin-config.json"))
 
 
 def routes(app_id=APP, items=None):
@@ -441,6 +449,9 @@ def emu_routes():
                                    {"id": "f2", "name": "otro.csv"}],
         ("GET", "v1/apps/app_emu"): {"attributes": {"name": "emu_probe", "spaceId": SB}},
         ("DELETE", "v1/apps/app_emu"): {},
+        ("GET", "workflows/automations"): [{"id": AUTO, "name": "emu_auto"}, {"id": AUTO_OTRA, "name": "otra"}],
+        ("GET", f"workflows/automations/{AUTO}"): {"id": AUTO, "name": "emu_auto", "spaceId": SB},
+        ("DELETE", f"workflows/automations/{AUTO}"): {},
         ("GET", "v1/data-files/f1"): {"name": "emu_probe_out.csv", "spaceId": SB},
         ("POST", "v1/data-files/actions/delete"): {},
     }
@@ -448,9 +459,32 @@ def emu_routes():
 
 def test_list_emu_ignores_non_emu_and_other_spaces(tmp_path):
     b, _ = make_bridge(emu_routes(), tmp_path)
-    flows, files = Remote(b).list_emu()
+    flows, files, autos = Remote(b).list_emu()
     assert flows == [FlowRef("emu_probe", "app_emu", SB)]
     assert files == ["emu_probe_out.csv"]
+    assert autos == [{"id": AUTO, "name": "emu_auto"}]
+
+
+def test_list_emu_recorre_todos_los_espacios_permitidos(tmp_path, monkeypatch):
+    otro, sin_datafiles = "abcdef0123456789abcdef01", "fedcba9876543210fedcba98"
+    cfg = tmp_path / "dfemu.json"
+    cfg.write_text(json.dumps({"write_spaces": [otro, sin_datafiles]}), encoding="utf-8")
+    monkeypatch.setattr(policy, "CONFIG", str(cfg))
+    # cada espacio tiene su conexion DataFiles; el que no la tiene no aporta archivos ni falla
+    monkeypatch.setattr(Remote, "_datafiles_conn", lambda self, espacio: None if espacio == sin_datafiles else "c-" + espacio[:4])
+    rt = emu_routes()
+    rt[("GET", "v1/items")] = [
+        {"name": "emu_probe", "spaceId": SB, "resourceSubType": None, "resourceAttributes": {"id": "app_emu"}},
+        {"name": "emu_en_otro", "spaceId": otro, "resourceSubType": None, "resourceAttributes": {"id": "app_otro_sp"}},
+        {"name": "emu_sin_df", "spaceId": sin_datafiles, "resourceSubType": None, "resourceAttributes": {"id": "app_sin"}},
+        {"name": "emu_fuera", "spaceId": OTRO, "resourceSubType": None, "resourceAttributes": {"id": "app_fuera"}},
+    ]
+    b, runner = make_bridge(rt, tmp_path)
+    flows, files, _ = Remote(b).list_emu()
+    assert [f.name for f in flows] == ["emu_probe", "emu_en_otro", "emu_sin_df"]
+    assert files == ["emu_probe_out.csv"]
+    assert [c for c in runner.calls if c[:2] == ("GET", "v1/data-files")] == [
+        ("GET", "v1/data-files", None), ("GET", "v1/data-files", None)]  # solo los dos espacios con DataFiles
 
 
 def test_cleanup_dry_run_deletes_nothing(tmp_path, monkeypatch, capsys):
@@ -470,7 +504,34 @@ def test_cleanup_apply_deletes_only_emu(tmp_path, monkeypatch, capsys):
     assert ("DELETE", "v1/apps/app_otro") not in calls
     post = [c for c in runner.calls if (c[0], c[1]) == ("POST", "v1/data-files/actions/delete")][0]
     assert post[2] == {"delete": [{"id": "f1"}]}
-    assert "borrados: 1 app(s), 1 archivo(s)" in capsys.readouterr().out
+    assert ("DELETE", f"workflows/automations/{AUTO}") in calls
+    assert "borrados: 1 app(s), 1 archivo(s), 1 automatización(es)" in capsys.readouterr().out
+
+
+def test_cleanup_keep_conserva_lo_que_empieza_por_el_prefijo(tmp_path, monkeypatch, capsys):
+    runner = _patch_bridge(monkeypatch, emu_routes(), tmp_path)
+    cli.main(["cleanup", "--apply", "--keep", "emu_probe", "--keep", "emu_auto"])
+    out = capsys.readouterr().out
+    assert "app emu_probe (app_emu) (conservado por --keep)" in out
+    assert "nada que limpiar" in out
+    assert [c for c in runner.calls if c[0] in ("DELETE", "POST")] == []
+
+
+def test_cleanup_keep_borra_el_resto(tmp_path, monkeypatch, capsys):
+    runner = _patch_bridge(monkeypatch, emu_routes(), tmp_path)
+    cli.main(["cleanup", "--apply", "--keep", "emu_auto"])
+    calls = [(c[0], c[1]) for c in runner.calls]
+    assert ("DELETE", "v1/apps/app_emu") in calls
+    assert ("POST", "v1/data-files/actions/delete") in calls
+    assert ("DELETE", f"workflows/automations/{AUTO}") not in calls
+    assert "borrados: 1 app(s), 1 archivo(s), 0 automatización(es)" in capsys.readouterr().out
+
+
+def test_cleanup_keep_rechaza_un_prefijo_que_no_es_emu(tmp_path, monkeypatch):
+    runner = _patch_bridge(monkeypatch, emu_routes(), tmp_path)
+    with pytest.raises(SystemExit, match="debe empezar por emu_"):
+        cli.main(["cleanup", "--apply", "--keep", "demo_"])
+    assert runner.calls == []
 
 
 def test_validate_remote_clones_the_base_app_given(tmp_path, monkeypatch):

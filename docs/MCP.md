@@ -37,7 +37,7 @@ búsqueda en la documentación) y falla con un mensaje claro en las que hablan c
 
 ## Herramientas
 
-Setenta y una, agrupadas por área (la tabla la genera `dfemu mcp --markdown` desde el registro).
+Setenta y seis, agrupadas por área (la tabla la genera `dfemu mcp --markdown` desde el registro).
 La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guide` y `dfemu_inventory`.
 
 <!-- herramientas:inicio -->
@@ -56,8 +56,10 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_automation_run` | execute | Ejecuta una automatizacion emu_ (exige confirm). Con wait=false devuelve el id al instante; con wait=true sigue el estado hasta el final o hasta `timeout`. |
 | `dfemu_automation_runs` | read | Ejecuciones de una automatizacion. |
 | `dfemu_automation_set_enabled` | write | Habilita o deshabilita una automatizacion emu_. |
+| `dfemu_automation_set_params` | write | Fija los parametros p_<clave> de una automatizacion emu_ creada desde plantilla. |
 | `dfemu_automation_show` | read | Definicion completa de una automatizacion. |
 | `dfemu_automation_stop` | execute | Para una ejecucion en curso (exige confirm). |
+| `dfemu_automation_template` | write | Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_param, impala_writer). |
 | `dfemu_automation_update` | write | Cambia nombre, descripcion o workspace de una automatizacion emu_. |
 | `dfemu_batch_cancel` | local | Cancela un lote entre llamadas. |
 | `dfemu_batch_list` | local | Ultimos lotes con su estado. |
@@ -70,13 +72,15 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_connection_list` | read | Conexiones existentes (sin secretos) y la referencia para usarlas. |
 | `dfemu_connection_request` | local | Busca una conexión y, si no existe, guía al usuario para crearla. Nunca crea conexiones ni pide credenciales. |
 | `dfemu_coverage` | read | Corre el emulador sobre los samples y resume qué ejecuta y qué no. |
+| `dfemu_diagnose` | local | Diagnostica un error de Qlik o de dfemu: causa, arreglo, si hace falta preguntar al usuario y lo ya guardado que se parece. No registra nada. |
 | `dfemu_docs_check` | read | Comprueba que la documentación de help.qlik.com esté completa (docsync --check). |
 | `dfemu_docs_search` | read | Busca texto en la documentacion descargada de help.qlik.com. |
 | `dfemu_doctor` | read | Diagnóstico de campo; `online=true` añade una lectura del tenant. |
 | `dfemu_emulate` | read | Ejecuta un .dfw en el emulador local y resume lo escrito. |
-| `dfemu_file_download` | read | Descarga un archivo de DataFiles a out/downloads. |
+| `dfemu_file_download` | execute | Exporta un DataFile o una consulta a out/downloads por el motor (exige confirm). |
 | `dfemu_file_list` | read | Archivos de DataFiles del espacio (filtro por carpeta o patrón). |
 | `dfemu_file_preview` | local | Primeras filas de un QVD, CSV, TSV o Parquet; `to_csv` escribe el completo. |
+| `dfemu_file_upload` | write | Sube un archivo local a DataFiles (solo objetos emu_). |
 | `dfemu_flow_add_node` | write | Inserta un processor tras un nodo y sube el grafo (acepta el tipo o el nombre de la paleta). `feed` conecta entradas extra: {LOOKUP: 'filtro:REJECT'} (obligatoria en map-fields). |
 | `dfemu_flow_add_source` | write | Registra un dataset del catalogo como fuente del flujo y añade su nodo (el datasetId y el qri salen de v1/items; el conector se copia de una fuente existente). |
 | `dfemu_flow_backup` | read | Guarda el .dfw actual en out/backups y devuelve la ruta. |
@@ -94,6 +98,7 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_flow_script_set` | write | Cambia el script de un nodo script de un flujo. Valida antes de subir; `force=true` sube aunque el servidor dé errores. |
 | `dfemu_flow_set_node` | write | Mezcla configuracion en un nodo existente. |
 | `dfemu_guide` | read | Mapa de tareas: por donde empezar y en que orden usar el resto. |
+| `dfemu_impala_script` | local | Genera el script Qlik para escribir (writer), leer (reader) o borrar (drop) una tabla de Impala. No lo ejecuta: pásalo a una app con dfemu_script_set. |
 | `dfemu_inventory` | read | Inventario del espacio (o de todos): conexiones, flujos, apps y automatizaciones. |
 | `dfemu_knowledge_add` | local | Guarda un error, receta, hallazgo o preferencia propios (local, sin tenant). |
 | `dfemu_knowledge_promote` | local | Pasa entradas útiles a la skill qlik-aprendido, redactadas (revisar el diff antes de commitear). |

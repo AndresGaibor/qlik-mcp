@@ -2,6 +2,7 @@
 
 El frontmatter se lee sin PyYAML: `clave: valor` de primer nivel, que es todo lo que usa la skill.
 """
+import os
 import re
 import subprocess
 import sys
@@ -44,10 +45,19 @@ def test_todas_las_skills_tienen_frontmatter_y_nombre_coherente():
 def test_las_skills_del_mcp_solo_mencionan_herramientas_registradas():
     from emulator import mcp
 
-    for name in ("dfemu", "qlik-cloud-mcp"):
+    for name in ("dfemu", "qlik-cloud-mcp", "qlik-aprendido"):
         text = (ROOT / ".agents" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
         for tool in set(re.findall(r"dfemu_[a-z_]+", text)):
             assert tool in mcp.REGISTRY, tool
+
+
+def test_vinetas_de_qlik_aprendido_se_leen_y_van_redactadas():
+    from emulator import knowledge, redact
+
+    text = (ROOT / ".agents" / "skills" / "qlik-aprendido" / "SKILL.md").read_text(encoding="utf-8")
+    for linea in (linea for linea in text.splitlines() if linea.startswith("- **")):
+        assert knowledge._VINETA.match(linea), linea
+        assert redact.publicable(linea) == linea, linea
 
 
 def test_la_skill_cubre_los_comandos_que_documenta():
@@ -64,8 +74,9 @@ def test_los_documentos_que_enlaza_la_skill_existen():
 
 
 def test_el_comando_de_captura_que_documenta_la_skill_existe():
+    env = {**os.environ, "DFEMU_ALLOW_UI": "1"}  # `flow` exige la interfaz activa
     p = subprocess.run([sys.executable, "-m", "emulator.cli", "flow", "capture", "--help"], cwd=ROOT,
-                       capture_output=True, text=True, encoding="utf-8")
+                       capture_output=True, text=True, encoding="utf-8", env=env)
     assert p.returncode == 0 and "start" in p.stdout and "dump" in p.stdout
 
 

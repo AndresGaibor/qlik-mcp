@@ -8,11 +8,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from emulator import automate, cli  # noqa: E402
-from emulator.bridge import SANDBOX_SPACE_ID, Bridge, SafetyError  # noqa: E402
+from emulator.bridge import SANDBOX_SPACE_ID, Bridge, BridgeError, SafetyError  # noqa: E402
 from fakes import FakeRunner  # noqa: E402
 
 A = "b" * 24
 BASE = "workflows/automations"
+RUN = "c" * 24
+DEBUG = f"{BASE}/{A}/runs/{RUN}/debug"
 
 
 def emu_routes(extra=None):
@@ -98,6 +100,22 @@ def test_writes_simulate_without_apply():
         automate.rm(Bridge(runner=r, apply=False), A)
     assert exc.type.__name__ == "DryRun"
     assert ("DELETE", f"{BASE}/{A}", None) not in r.calls
+
+
+def test_run_debug_lee_el_log_como_texto():
+    b = Bridge(runner=FakeRunner(emu_routes({("GET", DEBUG): (0, "paso 1\nfallo\n", "")})))
+    assert automate.run_debug(b, A, RUN) == {"log": "paso 1\nfallo\n"}
+
+
+def test_run_debug_sin_log_404_devuelve_vacio():
+    b = Bridge(runner=FakeRunner(emu_routes({("GET", DEBUG): (1, "", "HTTP 404 Not Found")})))
+    assert automate.run_debug(b, A, RUN) == {}
+
+
+def test_run_debug_propaga_los_fallos_que_no_son_404():
+    b = Bridge(runner=FakeRunner(emu_routes({("GET", DEBUG): (1, "", "HTTP 403 Forbidden")})))
+    with pytest.raises(BridgeError):
+        automate.run_debug(b, A, RUN)
 
 
 def test_cli_automate_ls_prints_names(monkeypatch, capsys):

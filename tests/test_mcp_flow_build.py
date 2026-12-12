@@ -1,4 +1,6 @@
 """Pruebas de la construccion declarativa de flujos sin tenant."""
+import pytest
+
 from emulator import mcp
 from emulator.bridge import SANDBOX_SPACE_ID
 from emulator.remote import Clone, FlowRef, PushResult
@@ -47,6 +49,19 @@ class FakeRemote:
 
     def discard(self, app_id):
         self.discarded.append(app_id)
+
+
+def test_flow_build_rechaza_un_pivot_sin_interfaz():
+    remote = FakeRemote()
+    tools = mcp.Tools(remote_factory=lambda _apply: remote, env={"DFEMU_MCP_STATE_DIR": "out/test-state"})
+    with pytest.raises(mcp.Failed, match="necesita la interfaz"):
+        tools.flow_build({
+            "name": "emu_nuevo",
+            "sources": [{"dataset": "ventas.csv"}],
+            "steps": [{"type": "pivot"}],
+            "target": {"file": "emu_resultado.csv"},
+        })
+    assert remote.pushed == [] and remote.discarded == []
 
 
 def test_flow_build_creates_sources_and_rewrites_target_file():

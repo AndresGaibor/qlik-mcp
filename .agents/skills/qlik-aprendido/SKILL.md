@@ -17,7 +17,7 @@ push sin que el usuario lo pida.
 Antes de crear un Data Flow, una app, una automatización o de usar una conexión por dfemu, busca aquí y en
 `dfemu_knowledge_search`: un error ya resuelto se arregla con la receta que ya existe.
 
-Formato de cada viñeta: `- **titulo** (kind, visto N veces): cuerpo`.
+Formato de cada viñeta: `- **titulo** (kind, visto N veces[, arregla <firma>]): cuerpo`. La firma (10 hex) es la que muestra un error (`firma:`); así `dfemu_diagnose` y `solution` la encuentran.
 
 ## dataflow
 

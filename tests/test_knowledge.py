@@ -133,6 +133,32 @@ def test_promote_rechaza_ids_desconocidos(tmp_path: Path, skill: Path):
         knowledge.promote(tmp_path, ["k-00000000"], skill_path=skill)
 
 
+def test_promote_rechaza_un_error(tmp_path: Path, skill: Path):
+    error = knowledge.record_error(tmp_path, "dfemu_script_set", "POTENTIAL_STALE_EXPRESSION")
+    with pytest.raises(ValueError, match="un error no se promueve"):
+        knowledge.promote(tmp_path, [error["id"]], skill_path=skill)
+    assert "POTENTIAL_STALE_EXPRESSION" not in skill.read_text(encoding="utf-8")
+
+
+def test_promote_guarda_la_firma_arreglada_y_solution_la_lee_de_la_skill(tmp_path: Path, skill: Path):
+    firma = knowledge.signature("dfemu_script_set", "POTENTIAL_STALE_EXPRESSION")
+    receta = knowledge.add(tmp_path, "receta", "script", "Repetir el PUT", "un PUT identico limpia el stale",
+                           fixes=firma)
+    knowledge.promote(tmp_path, [receta["id"]], skill_path=skill)
+    vineta = next(linea for linea in skill.read_text(encoding="utf-8").splitlines() if "Repetir el PUT" in linea)
+    assert f", arregla {firma}): " in vineta
+    assert knowledge._VINETA.match(vineta).group("fixes") == firma
+    sin_estado = tmp_path / "vacio"
+    encontrada = knowledge.solution(sin_estado, firma, skill_path=skill)
+    assert encontrada is not None
+    assert encontrada["origen"] == "skill" and encontrada["title"] == "Repetir el PUT"
+
+
+def test_add_rechaza_fixes_que_no_es_una_firma(tmp_path: Path):
+    with pytest.raises(ValueError, match="firma"):
+        knowledge.add(tmp_path, "receta", "script", "Mala firma", "x", fixes="no-es-firma")
+
+
 def test_render_markdown_agrupa_por_tema(tmp_path: Path):
     knowledge.add(tmp_path, "receta", "script", "Uno", "a")
     knowledge.add(tmp_path, "receta", "archivos", "Dos", "b")

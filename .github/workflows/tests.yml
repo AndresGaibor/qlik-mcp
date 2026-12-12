@@ -63,7 +63,8 @@ jobs:
           python - <<'PY'
           import glob, sys, zipfile
           nombres = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
-          for exigido in ("emulator/processors.json", "emulator/py.typed", "emulator/doctor.py"):
+          for exigido in ("emulator/processors.json", "emulator/py.typed", "emulator/doctor.py",
+                          "emulator/automate_blocks.json"):
               if exigido not in nombres:
                   sys.exit(f"falta {exigido} en el wheel")
           print("wheel completo")

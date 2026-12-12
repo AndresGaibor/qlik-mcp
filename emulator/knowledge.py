@@ -42,9 +42,12 @@ _TEMAS = (
     ("dfemu_automation_", "automate"),
     ("dfemu_task_", "automate"),
     ("dfemu_connection_", "conexiones"),
+    ("dfemu_impala_", "conexiones"),
     ("dfemu_file_", "archivos"),
     ("dfemu_ui", "ui"),
     ("dfemu_batch_", "lotes"),
+    ("dfemu_impala_", "conexiones"),
+    ("dfemu_diagnose", "general"),
 )
 # Normalización de firmas: UUID y ids de 24 hex pasan a `#` antes que los dígitos sueltos.
 _NORMALIZA = (
@@ -53,8 +56,13 @@ _NORMALIZA = (
     (re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{24}(?![0-9a-fA-F])"), "#"),
     (re.compile(r"[0-9]+"), "#"),
 )
-# Viñeta de la skill: `- **titulo** (kind, visto N veces): cuerpo`
-_VINETA = re.compile(r"^- \*\*(?P<titulo>.+?)\*\* \((?P<kind>[a-z]+), visto (?P<count>[0-9]+) veces\): (?P<cuerpo>.*)$")
+# Viñeta de la skill: `- **titulo** (kind, visto N veces[, arregla <firma>]): cuerpo`
+_VINETA = re.compile(
+    r"^- \*\*(?P<titulo>.+?)\*\* \((?P<kind>[a-z]+), visto (?P<count>[0-9]+) veces"
+    r"(?:, arregla (?P<fixes>[0-9a-f]{10}))?\): (?P<cuerpo>.*)$"
+)
+# Firma de un error (`signature`): diez hex. Un `fixes` que no lo sea no se podría leer de vuelta de la skill.
+_FIRMA = re.compile(r"[0-9a-f]{10}")
 
 # Lectura-modificación-escritura del JSONL: los trabajos de un lote llaman a `record_error` desde hilos.
 _CERROJO = threading.Lock()
@@ -112,6 +120,8 @@ def add(
     titulo, cuerpo = _valida(kind, topic, title, body)
     etiquetas = _etiquetas(tags)
     arreglo = (fixes or "").strip() or None
+    if arreglo is not None and not _FIRMA.fullmatch(arreglo):
+        raise ValueError("fixes debe ser la firma de 10 caracteres hex que muestra un error (campo firma:)")
     with _CERROJO:
         entradas = _leer(state_dir)
         # Los errores los gestiona `record_error`; un título repetido de una receta sustituye a la receta.
@@ -139,10 +149,12 @@ def add(
         return nueva
 
 
-def solution(state_dir: Path, firma: str) -> Entrada | None:
-    """La entrada más reciente que declara `fixes == firma`, o None si ninguna la resuelve."""
-    candidatas = [e for e in _leer(state_dir) if e["fixes"] == firma]
-    return max(candidatas, key=lambda e: e["ts"], default=None)
+def solution(state_dir: Path, firma: str, skill_path: Path = SKILL) -> Entrada | None:
+    """La solución de `firma`: la entrada local más reciente que la declara o, si no hay, una viñeta de la skill."""
+    locales = [{**e, "origen": "local"} for e in _leer(state_dir) if e["fixes"] == firma]
+    if locales:
+        return max(locales, key=lambda e: e["ts"])
+    return next((e for e in _de_skill(skill_path) if e["fixes"] == firma), None)
 
 
 def search(
@@ -188,12 +200,16 @@ def promote(state_dir: Path, ids: Sequence[str], skill_path: Path = SKILL) -> st
         desconocidos = [i for i in ids if i not in por_id]
         if desconocidos:
             raise ValueError(f"no existe el id: {', '.join(desconocidos)}")
+        if any(por_id[i]["kind"] == "error" for i in ids):
+            raise ValueError("un error no se promueve: guarda la solución con dfemu_knowledge_add "
+                             "kind=receta fixes=<firma> y promueve esa")
         partes = _partir(skill_path.read_text(encoding="utf-8"))
         titulos: list[str] = []
         for entrada in (por_id[i] for i in ids):
             titulo = " ".join(redact.publicable(entrada["title"]).split())
             cuerpo = " ".join(redact.publicable(entrada["body"]).split())
-            vineta = f"- **{titulo}** ({entrada['kind']}, visto {entrada['count']} veces): {cuerpo}"
+            arregla = f", arregla {entrada['fixes']}" if entrada["fixes"] else ""
+            vineta = f"- **{titulo}** ({entrada['kind']}, visto {entrada['count']} veces{arregla}): {cuerpo}"
             _poner(partes, entrada["topic"], titulo, vineta)
             entrada["promoted"] = True
             titulos.append(titulo)
@@ -282,7 +298,7 @@ def _de_skill(ruta: Path) -> list[Entrada]:
             "tags": [],
             "signature": None,
             "count": int(vineta["count"]),
-            "fixes": None,
+            "fixes": vineta["fixes"],
             "promoted": True,
             "origen": "skill",
         })

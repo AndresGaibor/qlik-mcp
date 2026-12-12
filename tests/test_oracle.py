@@ -87,6 +87,7 @@ def routes(validate=None, reload_state=None):
         ("CLI", "app tables"): TABLES,
         ("CLI", "app eval"): EVALS,
         ("GET", f"v1/apps/{APP}"): {"attributes": {"name": f"emu_oracle_{TAG}", "spaceId": SB}},
+        ("GET", f"v1/apps/{APP}/scripts/current"): {"script": "SELECT 1;"},
         ("DELETE", f"v1/apps/{APP}"): {},
         ("GET", "v1/data-connections"): [{"qName": "GDDestino", "id": "conn-2"},
                                          {"qName": "DataFiles", "id": "conn-1"}],

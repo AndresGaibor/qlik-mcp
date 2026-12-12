@@ -21,6 +21,7 @@ TOOLS_DIR = os.path.join(ROOT, ".tools", "qlik")  # donde `dfemu setup` instala 
 CLI_FILE = os.path.join(TOOLS_DIR, "qlik.exe" if os.name == "nt" else "qlik")
 TIMEOUT_S = 60
 VALIDATE = "v1/apps/validatescript"  # única escritura-lectura permitida sin simulación
+ALLOWED_UPLOAD = (".csv", ".parquet", ".qvd", ".txt", ".json")  # extensiones que admite DataFiles
 
 
 class BridgeError(Exception):
@@ -183,6 +184,34 @@ class Bridge:
         args = ["raw", "get", path, *self._query_args(query), "--output-file", dest]
         self._with_retries("GET", lambda: self._run(args))
 
+    def upload_datafile(self, local_path: str, name: str, connection_id: str, space_id: str,
+                        file_id: str = "") -> dict:
+        """Sube un archivo local a DataFiles con `qlik data-file create` (o `update` si ya existe `file_id`).
+
+        Escritura: exige `apply` y un nombre con prefijo permitido. Nunca se reintenta.
+        """
+        policy.check(name, space_id, "el archivo")
+        if not valid_id(connection_id):
+            raise SafetyError(f"id de conexión inválido: {connection_id!r}")
+        if os.path.splitext(local_path)[1].lower() not in ALLOWED_UPLOAD:
+            raise BridgeError(f"extensión no admitida para subir: {local_path}; usa {', '.join(ALLOWED_UPLOAD)}")
+        if not os.path.isfile(local_path):
+            raise BridgeError(f"no existe el archivo local: {local_path}")
+        if file_id:
+            if not valid_id(file_id):
+                raise SafetyError(f"id de archivo inválido: {file_id!r}")
+            args = ["data-file", "update", file_id, "--file", local_path, "--connectionId", connection_id, "--json"]
+        else:
+            args = ["data-file", "create", "--name", name, "--connectionId", connection_id, "--file", local_path,
+                    "--resumable", "--json"]
+        self._audit("CLI", f"data-file/{name}", self._apply)
+        if not self._apply:
+            raise DryRun("CLI", f"data-file/{name}", None)
+        res = _parse(self._run(args))
+        if not isinstance(res, dict):
+            raise BridgeError("respuesta sin datos válidos de data-file")
+        return res
+
     # --- política ----------------------------------------------------------
     def app_writable(self, app_id: str) -> bool:
         if not valid_id(app_id):
@@ -206,7 +235,10 @@ class Bridge:
             df = self._raw("GET", path) or {}
             ok = self.app_writable((df.get("context") or {}).get("dataAppId", ""))
         elif method == "POST" and path == "v1/reloads":
-            ok = isinstance(body, dict) and self.app_writable(str(body.get("appId", "")))
+            app = str(body.get("appId", "")) if isinstance(body, dict) else ""
+            ok = isinstance(body, dict) and self.app_writable(app)
+            if ok:
+                self._check_script_actual(app)  # una recarga ejecuta el script vigente, no el que se envió
         elif method == "POST" and path == "v1/dataflow-apps" and isinstance(body, dict):
             ok = _writable({"name": body.get("name"), "spaceId": body.get("spaceId")})  # flujo nuevo vacio
         elif method == "POST" and (m := re.fullmatch(r"v1/dataflow-apps/([^/]+)/datasources", path)):
@@ -262,6 +294,11 @@ class Bridge:
     def _task_app_writable(self, task_id: str) -> bool:
         return self.app_writable(self._task_app(task_id))
 
+    def _check_script_actual(self, app_id: str) -> None:
+        """Lanza SafetyError si el script que la app tiene ahora escribe en una tabla no permitida."""
+        script = str((self._raw("GET", f"v1/apps/{app_id}/scripts/current") or {}).get("script", ""))
+        policy.check_sql(script)
+
     def _stores_only_writable(self, app_id: str) -> bool:
         """Una tarea solo arranca si todo STORE del script escribe en un archivo permitido (no pisa salidas reales)."""
         script = str((self._raw("GET", f"v1/apps/{app_id}/scripts/current") or {}).get("script", ""))
@@ -292,6 +329,11 @@ class Bridge:
     def get(self, path: str, query: dict | None = None) -> Any:
         return self._raw("GET", path, query=query)
 
+    def get_text(self, path: str) -> str:
+        """Lectura de un cuerpo `text/plain` (p. ej. el log de debug de un run): sin parsear como JSON."""
+        args = ["raw", "get", path]
+        return self._with_retries("GET", lambda: self._run(args))
+
     def post(self, path: str, body: dict | None = None) -> Any:
         if path == VALIDATE:
             return self._raw("POST", path, body=body)
@@ -307,6 +349,7 @@ class Bridge:
         return self._write("PATCH", path, body)
 
     def script_set(self, app_id: str, script: str) -> None:
+        policy.check_sql(script)
         if not self.app_writable(app_id):
             raise SafetyError(f"app no permitida para script: {app_id}")
         self._audit("CLI", f"app/{app_id}/script", self._apply)

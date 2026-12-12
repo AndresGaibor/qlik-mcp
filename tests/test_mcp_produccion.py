@@ -186,6 +186,15 @@ def test_un_processor_inventado_no_llega_al_tenant():
     assert "push" not in remoto.llamadas
 
 
+def test_pivot_y_script_no_se_crean_sin_interfaz():
+    remoto = Remoto()
+    t = mcp.Tools(root=ROOT, remote_factory=lambda apply: remoto, env={})
+    for tipo in ("pivot", "script"):
+        with pytest.raises(mcp.Failed, match=r"07-limitaciones-ui\.md"):
+            t.flow_add_node("emu_demo", tipo, "clientes")
+    assert "push" not in remoto.llamadas
+
+
 def test_flow_add_node_traduce_el_nombre_de_la_paleta(monkeypatch):
     from emulator import flowctl
 
@@ -313,6 +322,77 @@ def test_automation_run_espera_y_resume_los_estados(monkeypatch):
     t.on_progress = visto.append
     assert t.automation_run("emu_auto", timeout=5) == "ejecucion r1: running / completed"
     assert visto == ["emu_auto: running", "emu_auto: completed"]
+
+
+def _run_con_estado(monkeypatch, estado: str, debug) -> str:
+    from emulator import automate
+
+    monkeypatch.setattr(automate, "run", lambda b, i, c="api": {"id": "r1", "status": "QUEUED"})
+    monkeypatch.setattr(automate, "runs", lambda b, i: [{"id": "r1", "status": estado}])
+    monkeypatch.setattr(automate, "run_get", lambda b, i, r: {
+        "id": r, "status": estado,
+        "error": [{"code": "X-1", "title": "Conexion", "detail": "https://mitenant.eu.qlikcloud.com/x"}]})
+    monkeypatch.setattr(automate, "run_debug", debug)
+    monkeypatch.setattr(mcp.time, "sleep", lambda s: None)
+    t, _, _ = tools()
+    return t.automation_run("emu_auto", timeout=5)
+
+
+def test_automation_run_fallido_anade_error_debug_y_diagnostico(monkeypatch):
+    log = "\n".join([f"linea {n}" for n in range(1, 21)] + ["RELOADS-010 transitorio"])
+    salida = _run_con_estado(monkeypatch, "must stop", lambda b, i, r: {"log": log})
+    lineas = salida.splitlines()
+    assert lineas[0] == "ejecucion r1: must stop"
+    assert "error del run: X-1 - Conexion" in salida
+    assert "linea 15" in salida and "linea 16" not in salida  # solo las 15 primeras del log
+    assert "qlikcloud" not in salida  # el host sale redactado
+    assert any(linea.startswith("diagnostico:") for linea in lineas)
+    assert mcp.USER_ACTION not in salida
+
+
+def test_automation_run_pide_al_usuario_cuando_falta_una_conexion(monkeypatch):
+    salida = _run_con_estado(monkeypatch, "exceeded limit", lambda b, i, r: {"log": "connection not found: Impala"})
+    assert salida.splitlines()[1].startswith(mcp.USER_ACTION)
+
+
+def test_automation_run_sin_log_dice_que_no_hay_debug(monkeypatch):
+    salida = _run_con_estado(monkeypatch, "failed", lambda b, i, r: {})
+    assert "debug: sin log (la API responde 404 para este run)" in salida
+
+
+def test_automation_run_avisa_si_el_debug_no_se_puede_leer(monkeypatch):
+    def sin_permiso(b, i, r):
+        raise BridgeError("qlik raw get falló (rc=1): HTTP 403 Forbidden", 1, "HTTP 403 Forbidden")
+
+    salida = _run_con_estado(monkeypatch, "failed", sin_permiso)
+    assert "debug: no disponible" in salida
+
+
+def test_automation_run_terminal_sin_diagnostico_no_pide_el_log(monkeypatch):
+    def no_debe_llamarse(*a):
+        raise AssertionError("un run que termina bien no pide debug")
+
+    salida = _run_con_estado(monkeypatch, "finished", no_debe_llamarse)
+    assert salida == "ejecucion r1: finished"
+
+
+def test_automation_run_se_detiene_en_must_stop_sin_esperar(monkeypatch):
+    from emulator import automate
+
+    monkeypatch.setattr(automate, "run", lambda b, i, c="api": {"id": "r1", "status": "QUEUED"})
+    llamadas = []
+
+    def runs(b, i):
+        llamadas.append(i)
+        return [{"id": "r1", "status": "MUST_STOP"}]
+
+    monkeypatch.setattr(automate, "runs", runs)
+    monkeypatch.setattr(automate, "run_get", lambda b, i, r: {})
+    monkeypatch.setattr(automate, "run_debug", lambda b, i, r: {})
+    monkeypatch.setattr(mcp.time, "sleep", lambda s: pytest.fail("no debió esperar"))
+    t, _, _ = tools()
+    assert t.automation_run("emu_auto", timeout=300).startswith("ejecucion r1: must stop")
+    assert len(llamadas) == 1
 
 
 def test_el_esquema_de_automation_run_expone_wait_y_timeout():

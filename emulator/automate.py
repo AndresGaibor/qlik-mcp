@@ -5,13 +5,15 @@ pruebas y simula salvo que se pase `--apply`. Las rutas son las vigentes
 (`api/workflows/automations`); `api/v1/automations` esta deprecada.
 """
 
+import re
 from typing import Any
 
 from . import policy
-from .bridge import SANDBOX_SPACE_ID, Bridge, valid_id
+from .bridge import SANDBOX_SPACE_ID, Bridge, BridgeError, valid_id
 from .policy import SafetyError
 
 BASE = "workflows/automations"  # la CLI ya antepone /api
+_NO_ENCONTRADO = re.compile(r"\b404\b|Not Found")  # \b: un id hex que contiene 404 no cuenta
 
 
 def _id(automation_id: str) -> str:
@@ -90,6 +92,20 @@ def runs(bridge: Bridge, automation_id: str) -> list[dict]:
 
 def run_get(bridge: Bridge, automation_id: str, run_id: str) -> dict:
     return bridge.get(f"{BASE}/{_id(automation_id)}/runs/{_id(run_id)}") or {}
+
+
+def run_debug(bridge: Bridge, automation_id: str, run_id: str) -> dict:
+    """Log de depuración de un run (`text/plain`, en `{"log": ...}`). `{}` si la API responde 404: no hay log.
+
+    Es lectura. Cualquier otro fallo sale como `BridgeError`.
+    """
+    try:
+        texto = bridge.get_text(f"{BASE}/{_id(automation_id)}/runs/{_id(run_id)}/debug")
+    except BridgeError as e:
+        if _NO_ENCONTRADO.search(f"{e} {e.stderr}"):
+            return {}
+        raise
+    return {"log": texto}
 
 
 def stop(bridge: Bridge, automation_id: str, run_id: str) -> dict:

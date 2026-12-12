@@ -41,9 +41,10 @@ def test_la_version_publicada_es_la_del_modulo_y_la_del_servidor_mcp():
 
 def test_el_wheel_lleva_el_catalogo_y_el_marcador_de_tipos():
     texto = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'emulator = ["processors.json", "py.typed"]' in texto
+    assert 'emulator = ["processors.json", "py.typed", "automate_blocks.json"]' in texto
     assert (ROOT / "emulator" / "py.typed").is_file()
     assert (ROOT / "emulator" / "processors.json").is_file()
+    assert (ROOT / "emulator" / "automate_blocks.json").is_file()
 
 
 def test_el_sdist_se_entiende_solo():

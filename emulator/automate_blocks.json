@@ -1,0 +1,426 @@
+{
+  "bloques": {
+    "condition": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "both"
+        },
+        {
+          "isCollapsed": false,
+          "name": "yes"
+        },
+        {
+          "isCollapsed": false,
+          "name": "no"
+        }
+      ],
+      "disabled": false,
+      "displayName": "Condition",
+      "inputs": [
+        {
+          "id": "conditions",
+          "structure": [],
+          "type": "custom"
+        }
+      ],
+      "name": "condition",
+      "settings": [],
+      "type": "IfElseBlock"
+    },
+    "custom_code": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "loop"
+        }
+      ],
+      "disabled": false,
+      "displayName": "Custom Code",
+      "inputs": [
+        {
+          "displayValue": "Node.js 24.0",
+          "id": "language",
+          "structure": [],
+          "type": "select",
+          "value": "nodejs"
+        },
+        {
+          "id": "inputs",
+          "mode": "keyValue",
+          "structure": [],
+          "type": "object"
+        },
+        {
+          "id": "code",
+          "structure": [],
+          "type": "code"
+        }
+      ],
+      "name": "customCode",
+      "settings": [
+        {
+          "id": "blendr_on_error",
+          "structure": [],
+          "type": "select",
+          "value": "stop"
+        },
+        {
+          "id": "automations_censor_data",
+          "structure": [],
+          "type": "checkbox"
+        }
+      ],
+      "type": "CustomCodeBlock3"
+    },
+    "do_reload": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "loop"
+        }
+      ],
+      "datasourcetype_guid": "61a87510-c7a3-11ea-95da-0fb0c241e75c",
+      "disabled": false,
+      "displayName": "Qlik Cloud Services - Do Reload",
+      "inputs": [
+        {
+          "id": "29603390-e716-11ea-9e37-05e08ee32111",
+          "structure": [],
+          "type": "string"
+        },
+        {
+          "displayValue": "Start reload and continue",
+          "id": "2ac9eef0-a677-11eb-aacc-8b755d0fe484",
+          "structure": [],
+          "type": "select",
+          "value": "Start reload and continue"
+        },
+        {
+          "id": "6892c0c0-c795-11eb-9860-9dc8cb705e25",
+          "structure": [],
+          "type": "select",
+          "value": null
+        },
+        {
+          "id": "ecebf340-c797-11eb-8671-53658babb1a1",
+          "structure": [],
+          "type": "select",
+          "value": null
+        },
+        {
+          "id": "069de770-8277-11f0-a252-ad6769632a1c",
+          "structure": [],
+          "type": "select",
+          "value": null
+        },
+        {
+          "id": "06a02bd0-8277-11f0-b78b-f7910663702f",
+          "mode": "keyValue",
+          "structure": [],
+          "type": "object"
+        },
+        {
+          "id": "cc8dd1c0-a438-11f0-9e17-c77404b63446",
+          "structure": [],
+          "type": "select",
+          "value": null
+        }
+      ],
+      "name": "DoReload",
+      "settings": [
+        {
+          "id": "blendr_on_error",
+          "structure": [],
+          "type": "select",
+          "value": "stop"
+        },
+        {
+          "id": "automations_censor_data",
+          "structure": [],
+          "type": "checkbox"
+        }
+      ],
+      "snippet_guid": "b5dbb7a0-e715-11ea-b2bf-43bb35adee19",
+      "type": "SnippetBlock"
+    },
+    "get_load_script": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "loop"
+        }
+      ],
+      "datasourcetype_guid": "61a87510-c7a3-11ea-95da-0fb0c241e75c",
+      "disabled": false,
+      "displayName": "Qlik Cloud Services - Get Load Script",
+      "inputs": [
+        {
+          "id": "299dd6e0-7535-11eb-a1b1-8108a69d86b2",
+          "structure": [],
+          "type": "string"
+        }
+      ],
+      "name": "GetLoadScript",
+      "settings": [
+        {
+          "id": "blendr_on_error",
+          "structure": [],
+          "type": "select",
+          "value": "stop"
+        },
+        {
+          "id": "automations_censor_data",
+          "structure": [],
+          "type": "checkbox"
+        }
+      ],
+      "snippet_guid": "8d2f7da0-5028-11eb-8889-317a6c8ea7fc",
+      "type": "SnippetBlock"
+    },
+    "output": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "loop"
+        }
+      ],
+      "disabled": false,
+      "displayName": "Output",
+      "inputs": [
+        {
+          "id": "input",
+          "structure": [],
+          "type": "string"
+        }
+      ],
+      "name": "output",
+      "settings": [
+        {
+          "id": "display_mode",
+          "structure": [],
+          "type": "select",
+          "value": "add"
+        }
+      ],
+      "type": "ShowBlock"
+    },
+    "raw_api_request": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "loop"
+        }
+      ],
+      "datasourcetype_guid": "61a87510-c7a3-11ea-95da-0fb0c241e75c",
+      "disabled": false,
+      "displayName": "Qlik Cloud Services - Raw API Request",
+      "endpoint_guid": "72d48530-bbb0-11f0-875a-b322bf237aeb",
+      "inputs": [
+        {
+          "id": "734cbcc0-bbb0-11f0-b998-f73920377683",
+          "structure": [],
+          "type": "string"
+        },
+        {
+          "displayValue": "GET",
+          "id": "7322a550-bbb0-11f0-9c8c-43f143a32456",
+          "structure": [],
+          "type": "select",
+          "value": "7341e840-bbb0-11f0-9bb8-11c201f87b6d"
+        },
+        {
+          "id": "73000fe0-bbb0-11f0-8a80-59ece3571bd9",
+          "mode": "keyValue",
+          "structure": [],
+          "type": "object"
+        },
+        {
+          "id": "736fae60-bbb0-11f0-ad62-c98a0046f418",
+          "mode": "keyValue",
+          "structure": [],
+          "type": "object"
+        }
+      ],
+      "name": "rawAPIRequest",
+      "settings": [
+        {
+          "id": "blendr_on_error",
+          "structure": [],
+          "type": "select",
+          "value": "stop"
+        },
+        {
+          "id": "automations_censor_data",
+          "structure": [],
+          "type": "checkbox"
+        },
+        {
+          "id": "datasource"
+        }
+      ],
+      "type": "EndpointBlock"
+    },
+    "set_load_script": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "loop"
+        }
+      ],
+      "datasourcetype_guid": "61a87510-c7a3-11ea-95da-0fb0c241e75c",
+      "disabled": false,
+      "displayName": "Qlik Cloud Services - Set Load Script",
+      "endpoint_guid": "916661a0-a12b-11ed-882f-fb01a4e99b0a",
+      "endpoint_role": "create",
+      "inputs": [
+        {
+          "id": "917b8660-a12b-11ed-873f-fd156b9f0ebb",
+          "structure": [],
+          "type": "string"
+        },
+        {
+          "id": "d31e0400-a12c-11ed-b43b-29c58fb1f869",
+          "structure": [],
+          "type": "string"
+        },
+        {
+          "id": "0da08560-a12d-11ed-92bf-6146d9e01e80",
+          "structure": [],
+          "type": "string"
+        }
+      ],
+      "name": "setLoadScript",
+      "settings": [
+        {
+          "id": "blendr_on_error",
+          "structure": [],
+          "type": "select",
+          "value": "stop"
+        },
+        {
+          "id": "automations_censor_data",
+          "structure": [],
+          "type": "checkbox"
+        }
+      ],
+      "type": "EndpointBlock"
+    },
+    "start": {
+      "collapsed": [],
+      "disabled": false,
+      "displayName": "Start",
+      "inputs": [
+        {
+          "id": "run_mode",
+          "structure": [],
+          "type": "select",
+          "value": "manual"
+        }
+      ],
+      "name": "Start",
+      "settings": [],
+      "type": "StartBlock"
+    },
+    "stop": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "loop"
+        }
+      ],
+      "disabled": false,
+      "displayName": "Stop",
+      "inputs": [],
+      "name": "stop",
+      "settings": [],
+      "type": "StopBlock"
+    },
+    "variable": {
+      "collapsed": [
+        {
+          "isCollapsed": false,
+          "name": "loop"
+        }
+      ],
+      "disabled": false,
+      "displayName": "Variable",
+      "inputs": [],
+      "name": "Unknown Variable ",
+      "operations": [],
+      "settings": [],
+      "type": "VariableBlock",
+      "variableGuid": "variable-empty"
+    }
+  },
+  "captura": {
+    "automatizaciones": 68,
+    "omitidas_403": 2
+  },
+  "conector": "61a87510-c7a3-11ea-95da-0fb0c241e75c",
+  "faltan": [],
+  "opciones": {
+    "do_reload": {
+      "app_id": {
+        "id": "29603390-e716-11ea-9e37-05e08ee32111",
+        "options": {
+          "lookup_endpoint_guid": "2260c0a0-e7d4-11ea-b72a-df80771065cf"
+        }
+      },
+      "partial": {
+        "id": "ecebf340-c797-11eb-8671-53658babb1a1",
+        "options": []
+      },
+      "run_mode": {
+        "id": "2ac9eef0-a677-11eb-aacc-8b755d0fe484",
+        "options": []
+      },
+      "throw_error_on_failed_reload": {
+        "id": "cc8dd1c0-a438-11f0-9e17-c77404b63446",
+        "options": []
+      },
+      "timeout": {
+        "id": "6892c0c0-c795-11eb-9860-9dc8cb705e25",
+        "options": []
+      },
+      "variables": {
+        "id": "06a02bd0-8277-11f0-b78b-f7910663702f",
+        "options": []
+      },
+      "weight": {
+        "id": "069de770-8277-11f0-a252-ad6769632a1c",
+        "options": []
+      }
+    },
+    "raw_api_request": {
+      "HTTP_method": {
+        "id": "7322a550-bbb0-11f0-9c8c-43f143a32456",
+        "options": [
+          "GET",
+          "PUT",
+          "PATCH",
+          "DELETE",
+          "POST"
+        ]
+      },
+      "body": {
+        "id": "73000fe0-bbb0-11f0-8a80-59ece3571bd9",
+        "options": []
+      },
+      "path": {
+        "id": "734cbcc0-bbb0-11f0-b998-f73920377683",
+        "options": []
+      },
+      "query_parameters": {
+        "id": "736fae60-bbb0-11f0-ad62-c98a0046f418",
+        "options": []
+      }
+    }
+  },
+  "variables_forma": {
+    "guid": "str",
+    "name": "str",
+    "type": "str"
+  },
+  "version": 1
+}

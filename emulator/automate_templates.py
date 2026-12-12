@@ -1,0 +1,269 @@
+"""Plantillas de Qlik Automate: bloques, espacio de trabajo y parámetros por variable.
+
+Los bloques se construyen con las formas medidas en el tenant (ids de endpoint, snippet
+y entradas de los conectores de Qlik Cloud Services). Lo no medido falla con un mensaje
+que lo nombra, en vez de inventar ids:
+
+- método HTTP `PUT` (ningún automatismo del tenant lo usa) → `raw_api("PUT", ...)` falla;
+- etiqueta del modo "esperar" de Do Reload (solo se ha visto "Start reload and continue") →
+  `do_reload(wait=True)` falla hasta fijar `MODO_ESPERA`.
+
+`set_params` cambia solo el valor de las variables `p_<clave>`; las claves que no existen
+en la automatización se rechazan, y `table` se valida con la misma guarda de prefijo que el
+resto de escrituras.
+"""
+
+import itertools
+import re
+import uuid
+from typing import Any
+
+from . import automate, impala, policy
+from .bridge import Bridge, valid_id
+from .policy import SafetyError
+
+Bloque = dict[str, Any]
+
+CONECTOR = "61a87510-c7a3-11ea-95da-0fb0c241e75c"  # Qlik Cloud Services
+ENDPOINT_SET_LOAD = "916661a0-a12b-11ed-882f-fb01a4e99b0a"  # set load script
+ENDPOINT_RAW = "72d48530-bbb0-11f0-875a-b322bf237aeb"  # raw API request
+SNIPPET_DO_RELOAD = "b5dbb7a0-e715-11ea-b2bf-43bb35adee19"  # Do reload
+OP_SET_VALUE = "9814E8ED-B40E-4EA2-833B-8C4A3913879D"  # operación "Set value of { variable }"
+
+ENTRADA_SET_APP = "917b8660-a12b-11ed-873f-fd156b9f0ebb"
+ENTRADA_SET_SCRIPT = "d31e0400-a12c-11ed-b43b-29c58fb1f869"
+ENTRADA_SET_VERSION = "0da08560-a12d-11ed-92bf-6146d9e01e80"
+ENTRADA_RAW_RUTA = "734cbcc0-bbb0-11f0-b998-f73920377683"
+ENTRADA_RAW_METODO = "7322a550-bbb0-11f0-9c8c-43f143a32456"
+ENTRADA_RAW_CUERPO = "73000fe0-bbb0-11f0-8a80-59ece3571bd9"
+ENTRADA_RAW_QUERY = "736fae60-bbb0-11f0-ad62-c98a0046f418"
+ENTRADA_RELOAD_APP = "29603390-e716-11ea-9e37-05e08ee32111"
+ENTRADA_RELOAD_MODO = "2ac9eef0-a677-11eb-aacc-8b755d0fe484"
+ENTRADA_RELOAD_TIMEOUT = "6892c0c0-c795-11eb-9860-9dc8cb705e25"
+ENTRADA_RELOAD_PARCIAL = "ecebf340-c797-11eb-8671-53658babb1a1"
+
+# Opciones medidas (`value` de la entrada select). PUT y el modo "esperar" no están medidos.
+HTTP_OPCIONES = {"GET": "7341e840-bbb0-11f0-9bb8-11c201f87b6d", "POST": "7347ee10-bbb0-11f0-8cdc-59311dd108b3"}
+MODO_CONTINUAR = "Start reload and continue"
+MODO_ESPERA: str | None = None  # sin medir: fijarlo tras medir la etiqueta en el tenant
+
+MARCA_TABLA = "emu_plantilla_tabla"
+MARCA_FUENTE = "lib://plantilla/fuente.csv"
+_TABLA = re.compile(r"[A-Za-z0-9_]+")
+_HUECO = re.compile(r"\{\{(\w+)\}\}")
+_CLAVE = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _id() -> str:
+    return str(uuid.uuid4()).upper()
+
+
+def _bloque(tipo: str, nombre: str, mostrar: str, **campos: Any) -> Bloque:
+    base: Bloque = {"type": tipo, "name": nombre, "displayName": mostrar, "comment": None,
+                    "disabled": False, "collapsed": [{"isCollapsed": False, "name": "loop"}],
+                    "settings": [], "inputs": []}
+    base.update(campos)
+    return base
+
+
+def _ajustes_conector() -> list[dict[str, Any]]:
+    return [{"id": "blendr_on_error", "type": "select", "value": "stop"},
+            {"id": "automations_censor_data", "type": "checkbox", "value": False}]
+
+
+def start() -> Bloque:
+    return _bloque("StartBlock", "start", "Start", inputs=[{"id": "run_mode", "type": "select", "value": "manual"}])
+
+
+def stop() -> Bloque:
+    return _bloque("StopBlock", "stop", "Stop")
+
+
+def output(ref: str) -> Bloque:
+    return _bloque("ShowBlock", "output", "Output",
+                   inputs=[{"id": "input", "type": "string", "value": ref}],
+                   settings=[{"id": "display_mode", "type": "select", "value": "add"}])
+
+
+def variable(nombre: str, valor: str) -> Bloque:
+    return _bloque("VariableBlock", nombre, nombre, variableGuid=_id(),
+                   operations=[{"id": "set_value", "key": OP_SET_VALUE,
+                                "name": "Set value of { variable }", "value": valor}])
+
+
+def set_load_script(app_ref: str, script_ref: str) -> Bloque:
+    return _bloque("EndpointBlock", "setLoadScript", "Qlik Cloud Services - Set Load Script",
+                   endpoint_guid=ENDPOINT_SET_LOAD, datasourcetype_guid=CONECTOR, endpoint_role="create",
+                   inputs=[{"id": ENTRADA_SET_APP, "type": "string", "value": app_ref},
+                           {"id": ENTRADA_SET_SCRIPT, "type": "string", "value": script_ref},
+                           {"id": ENTRADA_SET_VERSION, "type": "string", "value": ""}],
+                   settings=_ajustes_conector())
+
+
+def do_reload(app_ref: str, wait: bool = True) -> Bloque:
+    if wait and MODO_ESPERA is None:
+        raise ValueError("etiqueta del modo esperar de Do Reload sin medir: fijar MODO_ESPERA tras medirla")
+    modo = (MODO_ESPERA or "") if wait else MODO_CONTINUAR
+    return _bloque("SnippetBlock", "DoReload", "Qlik Cloud Services - Do Reload",
+                   snippet_guid=SNIPPET_DO_RELOAD, datasourcetype_guid=CONECTOR,
+                   inputs=[{"id": ENTRADA_RELOAD_APP, "type": "string", "value": app_ref},
+                           {"id": ENTRADA_RELOAD_MODO, "type": "select", "value": modo},
+                           {"id": ENTRADA_RELOAD_TIMEOUT, "type": "select", "value": None},
+                           {"id": ENTRADA_RELOAD_PARCIAL, "type": "select", "value": None}])
+
+
+def raw_api(metodo: str, ruta: str, cuerpo: str = "") -> Bloque:
+    if metodo not in HTTP_OPCIONES:
+        raise ValueError(f"método HTTP sin medir: {metodo} (medidos: {', '.join(HTTP_OPCIONES)})")
+    return _bloque("EndpointBlock", "rawAPIRequest", "Qlik Cloud Services - Raw API Request",
+                   endpoint_guid=ENDPOINT_RAW, datasourcetype_guid=CONECTOR, endpoint_role="create",
+                   inputs=[{"id": ENTRADA_RAW_RUTA, "type": "string", "value": ruta},
+                           {"id": ENTRADA_RAW_METODO, "type": "select", "value": HTTP_OPCIONES[metodo],
+                            "displayValue": metodo},
+                           {"id": ENTRADA_RAW_CUERPO, "type": "object",
+                            "mode": "raw" if cuerpo else "keyValue", "value": cuerpo or []},
+                           {"id": ENTRADA_RAW_QUERY, "type": "object", "mode": "keyValue", "value": []}])
+
+
+def custom_code(js: str, entradas: dict[str, str]) -> Bloque:
+    return _bloque("CustomCodeBlock3", "customCode", "Custom Code",
+                   inputs=[{"id": "language", "type": "select", "value": "nodejs", "displayValue": "Node.js 24.0"},
+                           {"id": "inputs", "type": "object", "mode": "keyValue",
+                            "value": [{"key": k, "value": v} for k, v in entradas.items()]},
+                           {"id": "code", "type": "code", "value": js}],
+                   settings=_ajustes_conector())
+
+
+def build_workspace(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Encadena `start` → pasos → `stop` con ids nuevos y declara las variables de los bloques."""
+    bloques = [start(), *(dict(s) for s in steps), stop()]
+    for i, b in enumerate(bloques):
+        b["id"] = _id()
+        b["x"] = 0
+        b["y"] = 120 * i
+    for anterior, siguiente in itertools.pairwise(bloques):
+        anterior["childId"] = siguiente["id"]
+    variables: list[dict[str, str]] = []
+    vistos: set[str] = set()
+    for b in bloques:
+        if b["type"] == "VariableBlock" and b["variableGuid"] not in vistos:
+            vistos.add(b["variableGuid"])
+            variables.append({"guid": b["variableGuid"], "name": b["name"], "type": "string"})
+    return {"blocks": bloques, "variables": variables}
+
+
+def _valida_valor(clave: str, valor: object) -> str:
+    if not isinstance(valor, str):
+        raise ValueError(f"el parámetro `{clave}` debe ser texto")
+    if clave == "app" and not valid_id(valor):
+        raise ValueError("`app` debe ser un id de aplicación")
+    if clave == "table":
+        prefijos = policy.load().prefixes
+        if not valor.startswith(prefijos):
+            raise SafetyError(f"la tabla `{valor}` no lleva un prefijo permitido ({', '.join(prefijos)})")
+        if not _TABLA.fullmatch(valor):
+            raise ValueError("la tabla solo admite letras, dígitos y `_`")
+    return valor
+
+
+def _variables_p(params: dict[str, str]) -> list[Bloque]:
+    if not params:
+        raise ValueError("faltan parámetros")
+    bloques: list[Bloque] = []
+    for k, v in params.items():
+        if not _CLAVE.fullmatch(k):
+            raise ValueError(f"nombre de parámetro inválido: {k!r}")
+        bloques.append(variable(f"p_{k}", _valida_valor(k, v)))
+    return bloques
+
+
+def script_reload(params: dict[str, str], script_template: str) -> list[Bloque]:
+    """Recarga la app `app` con un script donde cada `{{k}}` es la variable `p_<k>`."""
+    if "app" not in params:
+        raise ValueError("falta `app`: id de la aplicación a recargar")
+    if not script_template:
+        raise ValueError("falta `script_template`")
+    faltan = sorted(set(_HUECO.findall(script_template)) - set(params))
+    if faltan:
+        raise ValueError(f"el script usa {', '.join('{{' + f + '}}' for f in faltan)} sin valor en `params`")
+    script = _HUECO.sub(lambda m: "{ $.p_" + m.group(1) + " }", script_template)
+    return [*_variables_p(params), variable("Script", script),
+            set_load_script("{ $.p_app }", "{ $.Script }"),
+            do_reload("{ $.p_app }", wait=True), output("{ $.DoReload }")]
+
+
+_JS_DATAFLOW = """const df = inputs.df;
+delete df.validity;
+const destino = df.dataflow.graph.nodes.find(n => n.type === 'target');
+const ajustes = destino.component.properties.configuration.settings;
+const carpeta = ajustes.fileName.substring(0, ajustes.fileName.lastIndexOf('/'));
+ajustes.fileName = carpeta ? carpeta + '/' + inputs.archivo : inputs.archivo;
+return df;"""
+
+
+def dataflow_param(params: dict[str, str], con_custom_code: bool = True) -> list[Bloque]:
+    """Cambia el nombre de salida del destino de un Data Flow y recarga la app.
+
+    Sin `con_custom_code` solo recarga: el cambio del grafo lo hace dfemu antes de lanzar la
+    automatización (fallback documentado en el plan).
+    """
+    faltan = sorted({"app", "dataflow", "target_file"} - set(params))
+    if faltan:
+        raise ValueError(f"faltan parámetros: {', '.join(faltan)}")
+    pasos: list[Bloque] = _variables_p(params)
+    if con_custom_code:
+        pasos += [raw_api("GET", "v1/dataflows/{ $.p_dataflow }"),
+                  custom_code(_JS_DATAFLOW, {"df": "{ $.rawAPIRequest }", "archivo": "{ $.p_target_file }"}),
+                  raw_api("PUT", "v1/dataflows/{ $.p_dataflow }", "{ $.customCode }")]
+    return [*pasos, do_reload("{ $.p_app }", wait=True), output("{ $.DoReload }")]
+
+
+def impala_writer(params: dict[str, str]) -> list[Bloque]:
+    """Escribe `source` en la tabla `table` de Impala con el script de `impala.writer_script`.
+
+    `connection` y `mode` se fijan en el script; `table` y `source` son parámetros (`p_table`,
+    `p_source`) que `set_params` cambia sin tocar el resto del script.
+    """
+    params = dict(params)
+    connection = params.pop("connection", "")
+    mode = params.pop("mode", "create")
+    faltan = sorted({"app", "source", "table"} - set(params))
+    if faltan:
+        raise ValueError(f"faltan parámetros: {', '.join(faltan)}")
+    base = impala.writer_script(connection, MARCA_TABLA, MARCA_FUENTE, mode=mode, table_var=True)
+    marca_tabla = f"SET vTable = '{MARCA_TABLA}';"
+    if base.count(marca_tabla) != 1 or base.count(f"[{MARCA_FUENTE}]") != 1:
+        raise ValueError("el script de Impala no tiene las marcas de tabla y fuente esperadas")
+    script = base.replace(marca_tabla, "SET vTable = '{{table}}';").replace(f"[{MARCA_FUENTE}]", "[{{source}}]")
+    return script_reload({"app": params["app"], "source": params["source"], "table": params["table"]}, script)
+
+
+PLANTILLAS = ("script_reload", "dataflow_param", "impala_writer")
+
+
+def plantilla(nombre: str, params: dict[str, str], script_template: str = "") -> list[Bloque]:
+    if nombre == "script_reload":
+        return script_reload(params, script_template)
+    if nombre == "dataflow_param":
+        return dataflow_param(params)
+    if nombre == "impala_writer":
+        return impala_writer(params)
+    raise ValueError(f"plantilla desconocida: {nombre}; usa una de: {', '.join(PLANTILLAS)}")
+
+
+def set_params(bridge: Bridge, automation_id: str, params: dict[str, str]) -> dict[str, Any]:
+    """Cambia el valor de `p_<clave>` en la automatización; no toca nada más."""
+    ws = automate.show(bridge, automation_id).get("workspace") or {}
+    bloques: list[Bloque] = ws.get("blocks") or []
+    variables = [b for b in bloques if b.get("type") == "VariableBlock" and str(b.get("name", "")).startswith("p_")]
+    aceptados = sorted(str(b["name"])[2:] for b in variables)
+    desconocidos = sorted(set(params) - set(aceptados))
+    if desconocidos:
+        raise ValueError(f"parámetros desconocidos: {', '.join(desconocidos)}; la automatización acepta: "
+                         f"{', '.join(aceptados) or '(ninguno)'}")
+    valores = {k: _valida_valor(k, v) for k, v in params.items()}
+    for b in variables:
+        clave = str(b["name"])[2:]
+        if clave in valores:
+            b["operations"][0]["value"] = valores[clave]
+    return automate.set(bridge, automation_id, workspace=ws)
