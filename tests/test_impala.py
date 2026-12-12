@@ -14,6 +14,14 @@ FUENTE_CSV = "lib://Entrenamiento Dataflow:DataFiles/emu_prod_trx.csv"
 FUENTE_PARQUET = "lib://Entrenamiento Dataflow:DataFiles/emu_prod_trx.parquet"
 
 
+def test_writer_infiere_bigint_double_y_permite_desactivarlo():
+    s = impala.writer_script("S:Impala", "emu_tipos", "lib://S:DataFiles/emu_x.parquet")
+    assert "infer" not in s.lower() or "DOUBLE" in s
+    assert "Num#(" in s and "Fabs" not in s
+    plain = impala.writer_script("S:Impala", "emu_tipos", "lib://S:DataFiles/emu_x.parquet", infer_types=False)
+    assert "LET vType = 'STRING';" in plain
+
+
 def test_writer_create_pasa_la_guarda_sql_y_crea_la_tabla():
     script = impala.writer_script(CONEXION, "emu_trx", FUENTE_CSV)
     policy.check_sql(script)

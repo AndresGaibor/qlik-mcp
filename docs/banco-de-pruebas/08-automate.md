@@ -36,9 +36,15 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
   `dataflow_reload` solo recarga.
 - **Do Reload** espera con `run_mode` vacío (valor por defecto «Wait for reload to complete»).
 - **Impala**: plantilla `impala_writer` (`dfemu_impala_script` genera el script de lectura, escritura o borrado);
-  la tabla debe llevar el prefijo `emu_`, la guarda del script y `policy.check_sql` lo exigen.
+  la tabla debe llevar el prefijo `emu_`, la guarda del script y `policy.check_sql` lo exigen. El writer carga el
+  archivo con Qlik, inspecciona cada campo con `IsNum`/`Num#`/`Frac` y genera `BIGINT`, `DOUBLE` o `STRING`;
+  conserva como `STRING` los ceros a la izquierda, texto mixto y valores de más de 18 dígitos. Las fechas
+  permanecen `STRING` para no adivinar el locale. `infer_types=False` conserva el modo anterior, todo `STRING`.
 - Un run no admite entradas (`POST workflows/automations/{id}/runs` con `{"context":"api"}`): los parámetros
-  se fijan antes con `set_params`.
+  se fijan antes con `set_params`. La documentación REST oficial confirma que el body de `POST
+  /api/workflows/automations/{id}/runs` solo contiene `context: "api"`; los valores dinámicos deben vivir
+  en variables/bloques de la automatización o en la app/script que se recarga
+  ([Automations REST](https://qlik.dev/apis/rest/workflows/automations)).
 - `GET .../runs/{runId}/debug` devuelve los errores del bloque; `automation_run` los añade a la respuesta.
 
 ## Conectores medidos

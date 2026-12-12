@@ -102,8 +102,13 @@ def writer_script(
     database: str = "default",
     batch_rows: int = 500,
     table_var: bool = False,
+    infer_types: bool = True,
 ) -> str:
     """Script que carga `source` y lo escribe en `database.table` de Impala en lotes de `batch_rows` filas.
+
+    `infer_types=True`: el script mide cada columna con Qlik (`IsNum`, `Frac`, ceros a la izquierda, longitud) y
+    crea `BIGINT`, `DOUBLE` o `STRING`; los números se insertan sin comillas. Con `False` todo es `STRING`.
+    Las fechas se dejan como `STRING` (el formato depende del locale del script).
 
     `mode`: `create` (la tabla no debe existir), `replace` (la borra y la crea) o `append` (solo INSERT).
     `table_var=True` deja el nombre en `SET vTable = '<table>';` con la guarda de prefijo, para que una
@@ -135,8 +140,27 @@ def writer_script(
         f"[dfemu_src]: LOAD * FROM [{source}] ({load_format(source)});",
         f"LIB CONNECT TO '{connection}';",
         "LET vCols = '';",
+        "[dfemu_types]: LOAD null() AS t AUTOGENERATE 0;",
         "FOR i = 1 TO NoOfFields('dfemu_src')",
-        "  LET vCols = vCols & If(i > 1, ', ') & '`' & FieldName(i, 'dfemu_src') & '` STRING';",
+        "  LET vF = FieldName(i, 'dfemu_src');",
+    ]
+    if infer_types:
+        lineas += [
+            ("  [dfemu_t]: LOAD Sum(If(Len(Trim([$(vF)])) = 0, 0, If(IsNum(Num#([$(vF)], '.', '')), 0, 1))) AS nn, "
+             "Sum(If(IsNum(Num#([$(vF)], '.', '')) and Frac(Num#([$(vF)], '.', '')) <> 0, 1, 0)) AS fr, "
+             "Sum(If(IsNum(Num#([$(vF)], '.', '')) and Len(Text([$(vF)])) > 1 and Left(Text([$(vF)]), 1) = '0' "
+             "and Mid(Text([$(vF)]), 2, 1) <> '.', 1, 0)) AS lz, "
+             "Max(Len(Text([$(vF)]))) AS mx, Count([$(vF)]) AS cnt RESIDENT dfemu_src;"),
+            ("  LET vType = If(Alt(Peek('cnt', 0, 'dfemu_t'), 0) = 0 or Alt(Peek('nn', 0, 'dfemu_t'), 0) > 0 "
+             "or Alt(Peek('lz', 0, 'dfemu_t'), 0) > 0, 'STRING', "
+             "If(Alt(Peek('fr', 0, 'dfemu_t'), 0) > 0, 'DOUBLE', If(Peek('mx', 0, 'dfemu_t') > 18, 'STRING', 'BIGINT')));"),
+            "  DROP TABLE dfemu_t;",
+        ]
+    else:
+        lineas.append("  LET vType = 'STRING';")
+    lineas += [
+        "  CONCATENATE ([dfemu_types]) LOAD '$(vType)' AS t AUTOGENERATE 1;",
+        "  LET vCols = vCols & If(i > 1, ', ') & '`' & vF & '` ' & vType;",
         "NEXT i",
     ]
     if mode == "replace":
@@ -151,8 +175,10 @@ def writer_script(
         "    LET vRow = '';",
         "    FOR i = 1 TO NoOfFields('dfemu_src')",
         "      LET vVal = Peek(FieldName(i, 'dfemu_src'), r, 'dfemu_src');",
+        "      LET vTy = Peek('t', i - 1, 'dfemu_types');",
         ("      LET vRow = vRow & If(i > 1, ', ') & If(IsNull(vVal) or Len(vVal) = 0, 'NULL', "
-         "chr(39) & Replace(Replace(vVal, '\\', '\\\\'), chr(39), '\\' & chr(39)) & chr(39));"),
+         "If(vTy = 'STRING', chr(39) & Replace(Replace(vVal, '\\', '\\\\'), chr(39), '\\' & chr(39)) & chr(39), "
+         "Num(Num#(vVal, '.', ''), '0.##############', '.', '')));"),
         "    NEXT i",
         "    LET vValues = vValues & If(r > vStart, ', ') & '(' & vRow & ')';",
         "  NEXT r",
@@ -160,6 +186,7 @@ def writer_script(
         "NEXT vStart",
         f"[dfemu_check]: SQL SELECT COUNT(*) AS filas FROM {objeto};",
         "DROP TABLE dfemu_src;",
+        "DROP TABLE dfemu_types;",
     ]
     return "\n".join(lineas) + "\n"
 
