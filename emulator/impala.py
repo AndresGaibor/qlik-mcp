@@ -181,10 +181,13 @@ def writer_script(
              "Sum(If(IsNum(Num#([$(vF)], '.', '')) and Frac(Num#([$(vF)], '.', '')) <> 0, 1, 0)) AS fr, "
              "Sum(If(IsNum(Num#([$(vF)], '.', '')) and Len(Text([$(vF)])) > 1 and Left(Text([$(vF)]), 1) = '0' "
              "and Mid(Text([$(vF)]), 2, 1) <> '.', 1, 0)) AS lz, "
-             "Max(Len(Text([$(vF)]))) AS mx, Count([$(vF)]) AS cnt RESIDENT dfemu_src;"),
-            ("  LET vType = If(Alt(Peek('cnt', 0, 'dfemu_t'), 0) = 0 or Alt(Peek('nn', 0, 'dfemu_t'), 0) > 0 "
-             "or Alt(Peek('lz', 0, 'dfemu_t'), 0) > 0, 'STRING', "
-             "If(Alt(Peek('fr', 0, 'dfemu_t'), 0) > 0, 'DOUBLE', If(Peek('mx', 0, 'dfemu_t') > 18, 'STRING', 'BIGINT')));"),
+             "Sum(If(Len(Trim([$(vF)])) = 0, 0, If(IsNum(Alt(Timestamp#(Replace(Text([$(vF)]), 'T', ' '), "
+             "'YYYY-MM-DD hh:mm:ss'), Timestamp#(Text([$(vF)]), 'YYYY-MM-DD'))), 0, 1))) AS nt, "
+             "Max(Len(Text([$(vF)]))) AS mx, Sum(If(Len(Trim([$(vF)])) > 0, 1, 0)) AS cnt RESIDENT dfemu_src;"),
+            ("  LET vType = If(Alt(Peek('cnt', 0, 'dfemu_t'), 0) = 0, 'STRING', "
+             "If(Alt(Peek('nn', 0, 'dfemu_t'), 0) = 0 and Alt(Peek('lz', 0, 'dfemu_t'), 0) = 0, "
+             "If(Alt(Peek('fr', 0, 'dfemu_t'), 0) > 0, 'DOUBLE', If(Peek('mx', 0, 'dfemu_t') > 18, 'STRING', 'BIGINT')), "
+             "If(Alt(Peek('nt', 0, 'dfemu_t'), 0) = 0, 'TIMESTAMP', 'STRING')));"),
             "  DROP TABLE dfemu_t;",
         ]
     else:
@@ -215,6 +218,23 @@ def writer_script(
             lineas.append(f"SQL TRUNCATE TABLE {objeto} !EXECUTE_NON_SELECT_QUERY;")
     lineas += [
         "LET vRows = NoOfRows('dfemu_src');",
+        "LET vAntes = 0;",
+    ]
+    if mode_var:
+        lineas += [
+            "IF '$(vMode)' = 'append' THEN",
+            f"  [dfemu_before]: SQL SELECT COUNT(*) AS antes FROM {objeto};",
+            "  LET vAntes = Peek('antes', 0, 'dfemu_before');",
+            "  DROP TABLE dfemu_before;",
+            "END IF",
+        ]
+    elif mode == "append":
+        lineas += [
+            f"[dfemu_before]: SQL SELECT COUNT(*) AS antes FROM {objeto};",
+            "LET vAntes = Peek('antes', 0, 'dfemu_before');",
+            "DROP TABLE dfemu_before;",
+        ]
+    lineas += [
         "FOR vStart = 0 TO vRows - 1 STEP vBatch",
         "  LET vValues = '';",
         "  FOR r = vStart TO RangeMin(vStart + vBatch, vRows) - 1",
@@ -222,15 +242,23 @@ def writer_script(
         "    FOR i = 1 TO NoOfFields('dfemu_src')",
         "      LET vVal = Peek(FieldName(i, 'dfemu_src'), r, 'dfemu_src');",
         "      LET vTy = Peek('t', i - 1, 'dfemu_types');",
+        "      LET vTs = If(vTy = 'TIMESTAMP', Alt(Timestamp#(Replace(vVal, 'T', ' '), 'YYYY-MM-DD hh:mm:ss'), Timestamp#(vVal, 'YYYY-MM-DD')), 0);",
         ("      LET vRow = vRow & If(i > 1, ', ') & If(IsNull(vVal) or Len(vVal) = 0, 'NULL', "
          "If(vTy = 'STRING', chr(39) & Replace(Replace(vVal, '\\', '\\\\'), chr(39), '\\' & chr(39)) & chr(39), "
-         "Num(Num#(vVal, '.', ''), '0.##############', '.', '')));"),
+         "If(vTy = 'TIMESTAMP', 'CAST(' & chr(39) & Timestamp(vTs, 'YYYY-MM-DD hh:mm:ss') & chr(39) & ' AS TIMESTAMP)', "
+         "If(vTy = 'BIGINT', Num(Num#(vVal, '.', ''), '0', '.', ''), "
+         "Num(Num#(vVal, '.', ''), '0.##############', '.', '')))));"),
         "    NEXT i",
         "    LET vValues = vValues & If(r > vStart, ', ') & '(' & vRow & ')';",
         "  NEXT r",
         f"  SQL INSERT INTO {objeto} VALUES $(vValues) !EXECUTE_NON_SELECT_QUERY;",
         "NEXT vStart",
         f"[dfemu_check]: SQL SELECT COUNT(*) AS filas FROM {objeto};",
+        "LET vTotal = Peek('filas', -1, 'dfemu_check');",
+        "IF vTotal <> vAntes + vRows THEN",
+        "  TRACE dfemu: verificacion fallida en $(vTable): $(vTotal) filas, esperadas $(vAntes) + $(vRows);",
+        "  CALL dfemu_verificacion_fallida;",
+        "END IF",
         "DROP TABLE dfemu_src;",
         "DROP TABLE dfemu_types;",
     ]

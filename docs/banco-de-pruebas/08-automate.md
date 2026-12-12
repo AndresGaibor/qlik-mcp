@@ -25,8 +25,9 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
 | `impala_escritura` | escribir 2000 filas en Impala con INSERT por lotes de 500 | `COUNT(*)` = 2000; la guarda con `CALL` hace fallar la recarga |
 | `auto_impala` | `impala_writer`: Data Flow → archivo → Automate escribe la tabla | run `finished`; `set_params table=ventas` se rechaza sin tocar el tenant |
 | `df_a_impala` | `dataflow_to_impala` con 2 destinos: recarga el Data Flow y escribe dos tablas; `mode_1`/`mode_2` cambian con `set_params` | `replace` 20 filas, `append` 40, `truncate` 20 (suma de las dos tablas) |
+| `pipeline` | `dfemu_pipeline_create`: detecta lo que escribe el Data Flow, propone la tabla y crea la automatización; `dry_run` solo muestra el plan | la automatización recarga el flujo y la tabla queda con las 10 filas |
 | `sftp_drive` | LOAD + STORE en SFTP, STORE + LOAD en Drive | 5000 filas por SFTP; 3 de vuelta desde Drive |
-| `ui_off` | sin `DFEMU_MCP_ALLOW_UI`: 73 herramientas, ninguna de interfaz | `pivot` bloqueado con referencia a `07-limitaciones-ui.md`; `ui state` → código 2 |
+| `ui_off` | sin `DFEMU_MCP_ALLOW_UI`: 74 herramientas, ninguna de interfaz | `pivot` bloqueado con referencia a `07-limitaciones-ui.md`; `ui state` → código 2 |
 | `diagnostico` | automatización rota (app inexistente) | run `failed` con error, debug y diagnóstico |
 
 ## Lo que Automate sí y no hace
@@ -60,6 +61,16 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
   el esquema debe existir (no se crea) y solo admite letras, dígitos y `_`. Medido con dos tablas en `default`;
   otro esquema no se ha probado en el tenant. `do_reload` no falla el run si la recarga termina `FAILED`:
   `dfemu_automation_run` lo detecta en el debug y añade `AVISO: ... una recarga fallo`.
+- **Lo más sencillo: `dfemu_pipeline_create {flow}`.** El usuario no da esquema, tipos, rutas ni conexión: lee los
+  `STORE ... INTO [lib://...]` del flujo, propone una tabla `emu_<archivo>` por archivo (minúsculas, sin acentos),
+  usa la única conexión Impala visible (con varias pide `connection`) y crea la automatización `<flujo>_a_impala`
+  con su app escritora. `tables` (nombre o `{archivo: tabla}`), `mode`, `database` y `name` son opcionales;
+  `dry_run` solo muestra el plan; `run` la ejecuta. Los tipos los mide el escritor al ejecutarse (`BIGINT`,
+  `DOUBLE`, `TIMESTAMP` para `YYYY-MM-DD[ hh:mm:ss]`, el resto `STRING`; los enteros se insertan sin decimales).
+  Al terminar, el escritor compara `COUNT(*)` con las filas esperadas y hace fallar la recarga si no coinciden.
+  **No disponible** (probado y rechazado en el tenant): evolución de esquema con `ALTER TABLE ADD COLUMNS` y `merge`
+  por clave; si el archivo cambia de columnas, usa `replace`. Medido: dos `[x]: SQL SELECT ... AS filas` con el
+  mismo campo se concatenan en Qlik, y un `Peek` sobre la tabla "temporal" falla (usar un campo distinto).
 - Un run no admite entradas (`POST workflows/automations/{id}/runs` con `{"context":"api"}`): los parámetros
   se fijan antes con `set_params`. La documentación REST oficial confirma que el body de `POST
   /api/workflows/automations/{id}/runs` solo contiene `context: "api"`; los valores dinámicos deben vivir

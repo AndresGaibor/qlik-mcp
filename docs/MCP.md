@@ -37,7 +37,7 @@ búsqueda en la documentación) y falla con un mensaje claro en las que hablan c
 
 ## Herramientas
 
-Setenta y seis, agrupadas por área (la tabla la genera `dfemu mcp --markdown` desde el registro).
+Setenta y siete, agrupadas por área (la tabla la genera `dfemu mcp --markdown` desde el registro).
 La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guide` y `dfemu_inventory`.
 
 <!-- herramientas:inicio -->
@@ -59,7 +59,7 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_automation_set_params` | write | Fija los parametros p_<clave> de una automatizacion emu_ creada desde plantilla. |
 | `dfemu_automation_show` | read | Definicion completa de una automatizacion. |
 | `dfemu_automation_stop` | execute | Para una ejecucion en curso (exige confirm). |
-| `dfemu_automation_template` | write | Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_reload, dataflow_retarget, impala_writer). |
+| `dfemu_automation_template` | write | Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_reload, dataflow_retarget, impala_writer, dataflow_to_impala). |
 | `dfemu_automation_update` | write | Cambia nombre, descripcion o workspace de una automatizacion emu_. |
 | `dfemu_batch_cancel` | local | Cancela un lote entre llamadas. |
 | `dfemu_batch_list` | local | Ultimos lotes con su estado. |
@@ -103,6 +103,7 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_knowledge_add` | local | Guarda un error, receta, hallazgo o preferencia propios (local, sin tenant). |
 | `dfemu_knowledge_promote` | local | Pasa entradas útiles a la skill qlik-aprendido, redactadas (revisar el diff antes de commitear). |
 | `dfemu_knowledge_search` | local | Busca en el conocimiento propio y en la skill promovida. |
+| `dfemu_pipeline_create` | write | Data Flow -> Impala sin esquema: detecta los archivos que escribe el flujo, propone tablas (modo append/replace/truncate/create) y crea la automatizacion. dry_run muestra el plan. |
 | `dfemu_processor_definition` | read | Definición del servidor para un processor: configuración inicial y puertos. |
 | `dfemu_processors` | read | Catalogo de processors y que casos tienen medidos. |
 | `dfemu_script_get` | read | Script de Qlik actual de una app emu_. |

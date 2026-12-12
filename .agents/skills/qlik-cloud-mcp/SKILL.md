@@ -33,6 +33,10 @@ Los scripts de Impala los genera `dfemu_impala_script` (modos reader, writer y d
 
 `dfemu_automation_template` crea la automatización (`script_reload`, `dataflow_reload`, `dataflow_retarget`, `impala_writer`, `dataflow_to_impala`: recarga el Data Flow y escribe una o varias tablas de Impala; `targets` = JSON con `table`, `source`, `mode` (`create`/`replace`/`truncate`/`append`) y `database`; `set_params` cambia `mode_1`, `table_2`, ...) y `dfemu_automation_set_params` cambia solo sus parámetros `p_<clave>`; luego `dfemu_automation_run`. Automate reescribe el script de una app, también el de un Data Flow (`dataflow_retarget` cambia el archivo de salida y recarga), pero **no** el grafo (su Raw API no ve `v1/dataflows`): para nodos y expresiones usa `dfemu_flow_set_node`. Un run fallido trae el error del bloque y `diagnostico:`.
 
+Para llevar un Data Flow a Impala usa `dfemu_pipeline_create {flow}` (con `dry_run` primero): detecta los archivos que
+escribe el flujo, propone una tabla por archivo y crea la automatización; los tipos se miden solos. Cambia `mode`
+(`append`, `replace`, `truncate`, `create`) con `dfemu_automation_set_params`. No hay `merge` ni evolución de esquema.
+
 ## Archivos subidos
 
 `dfemu_file_upload` sube CSV o Parquet a DataFiles (`emu_*`; no sobrescribe sin `overwrite`) y `dfemu_file_download` baja DataFiles, un `lib://` o el resultado de `connection`+`sql` como CSV o Parquet.

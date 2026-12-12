@@ -18,6 +18,8 @@ def test_writer_infiere_bigint_double_y_permite_desactivarlo():
     s = impala.writer_script("S:Impala", "emu_tipos", "lib://S:DataFiles/emu_x.parquet")
     assert "infer" not in s.lower() or "DOUBLE" in s
     assert "Num#(" in s and "Fabs" not in s
+    assert "'TIMESTAMP'" in s and "AS TIMESTAMP)" in s  # fechas ISO sin que el usuario declare el tipo
+    assert "If(vTy = 'BIGINT', Num(Num#(vVal, '.', ''), '0'" in s  # un entero no se inserta como 1.0000 (DECIMAL)
     plain = impala.writer_script("S:Impala", "emu_tipos", "lib://S:DataFiles/emu_x.parquet", infer_types=False)
     assert "LET vType = 'STRING';" in plain
 
@@ -28,6 +30,7 @@ def test_writer_create_pasa_la_guarda_sql_y_crea_la_tabla():
     assert "CREATE TABLE `default`.`emu_trx`" in script
     assert "DROP TABLE IF EXISTS" not in script
     assert "[dfemu_check]: SQL SELECT COUNT(*)" in script
+    assert "dfemu_verificacion_fallida" in script and "vAntes" in script
 
 
 def test_writer_con_variable_pasa_la_guarda_y_una_tabla_ajena_se_rechaza():
