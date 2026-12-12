@@ -4,9 +4,10 @@ Los bloques se construyen con las formas medidas en el tenant (ids de endpoint, 
 y entradas de los conectores de Qlik Cloud Services). Lo no medido falla con un mensaje
 que lo nombra, en vez de inventar ids:
 
-- método HTTP `PUT` (ningún automatismo del tenant lo usa) → `raw_api("PUT", ...)` falla;
-- etiqueta del modo "esperar" de Do Reload (solo se ha visto "Start reload and continue") →
-  `do_reload(wait=True)` falla hasta fijar `MODO_ESPERA`.
+- Do Reload: `run_mode` es opcional y su valor por omisión es "Wait for reload to complete"
+  (descripción del conector), así que esperar es dejar el valor vacío;
+- método HTTP: GET y POST se guardan con el id de opción que usa el tenant; los demás
+  (`HTTP_METODOS`) se guardan con su nombre (lo que anuncia el conector).
 
 `set_params` cambia solo el valor de las variables `p_<clave>`; las claves que no existen
 en la automatización se rechazan, y `table` se valida con la misma guarda de prefijo que el
@@ -42,10 +43,9 @@ ENTRADA_RELOAD_MODO = "2ac9eef0-a677-11eb-aacc-8b755d0fe484"
 ENTRADA_RELOAD_TIMEOUT = "6892c0c0-c795-11eb-9860-9dc8cb705e25"
 ENTRADA_RELOAD_PARCIAL = "ecebf340-c797-11eb-8671-53658babb1a1"
 
-# Opciones medidas (`value` de la entrada select). PUT y el modo "esperar" no están medidos.
+HTTP_METODOS = ("GET", "PUT", "PATCH", "DELETE", "POST")
 HTTP_OPCIONES = {"GET": "7341e840-bbb0-11f0-9bb8-11c201f87b6d", "POST": "7347ee10-bbb0-11f0-8cdc-59311dd108b3"}
 MODO_CONTINUAR = "Start reload and continue"
-MODO_ESPERA: str | None = None  # sin medir: fijarlo tras medir la etiqueta en el tenant
 
 MARCA_TABLA = "emu_plantilla_tabla"
 MARCA_FUENTE = "lib://plantilla/fuente.csv"
@@ -101,9 +101,7 @@ def set_load_script(app_ref: str, script_ref: str) -> Bloque:
 
 
 def do_reload(app_ref: str, wait: bool = True) -> Bloque:
-    if wait and MODO_ESPERA is None:
-        raise ValueError("etiqueta del modo esperar de Do Reload sin medir: fijar MODO_ESPERA tras medirla")
-    modo = (MODO_ESPERA or "") if wait else MODO_CONTINUAR
+    modo = None if wait else MODO_CONTINUAR
     return _bloque("SnippetBlock", "DoReload", "Qlik Cloud Services - Do Reload",
                    snippet_guid=SNIPPET_DO_RELOAD, datasourcetype_guid=CONECTOR,
                    inputs=[{"id": ENTRADA_RELOAD_APP, "type": "string", "value": app_ref},
@@ -113,12 +111,12 @@ def do_reload(app_ref: str, wait: bool = True) -> Bloque:
 
 
 def raw_api(metodo: str, ruta: str, cuerpo: str = "") -> Bloque:
-    if metodo not in HTTP_OPCIONES:
-        raise ValueError(f"método HTTP sin medir: {metodo} (medidos: {', '.join(HTTP_OPCIONES)})")
+    if metodo not in HTTP_METODOS:
+        raise ValueError(f"método HTTP no admitido: {metodo} (usa {', '.join(HTTP_METODOS)})")
     return _bloque("EndpointBlock", "rawAPIRequest", "Qlik Cloud Services - Raw API Request",
                    endpoint_guid=ENDPOINT_RAW, datasourcetype_guid=CONECTOR, endpoint_role="create",
                    inputs=[{"id": ENTRADA_RAW_RUTA, "type": "string", "value": ruta},
-                           {"id": ENTRADA_RAW_METODO, "type": "select", "value": HTTP_OPCIONES[metodo],
+                           {"id": ENTRADA_RAW_METODO, "type": "select", "value": HTTP_OPCIONES.get(metodo, metodo),
                             "displayValue": metodo},
                            {"id": ENTRADA_RAW_CUERPO, "type": "object",
                             "mode": "raw" if cuerpo else "keyValue", "value": cuerpo or []},
@@ -192,30 +190,16 @@ def script_reload(params: dict[str, str], script_template: str) -> list[Bloque]:
             do_reload("{ $.p_app }", wait=True), output("{ $.DoReload }")]
 
 
-_JS_DATAFLOW = """const df = inputs.df;
-delete df.validity;
-const destino = df.dataflow.graph.nodes.find(n => n.type === 'target');
-const ajustes = destino.component.properties.configuration.settings;
-const carpeta = ajustes.fileName.substring(0, ajustes.fileName.lastIndexOf('/'));
-ajustes.fileName = carpeta ? carpeta + '/' + inputs.archivo : inputs.archivo;
-return df;"""
+def dataflow_reload(params: dict[str, str]) -> list[Bloque]:
+    """Recarga un Data Flow desde Automate y devuelve el resultado de la recarga.
 
-
-def dataflow_param(params: dict[str, str], con_custom_code: bool = True) -> list[Bloque]:
-    """Cambia el nombre de salida del destino de un Data Flow y recarga la app.
-
-    Sin `con_custom_code` solo recarga: el cambio del grafo lo hace dfemu antes de lanzar la
-    automatización (fallback documentado en el plan).
+    Una automatización no puede editar el grafo: el Raw API Request de Automate responde 404
+    `Unknown Service` para `v1/dataflows` y `v1/dataflow-apps` (medido). El grafo lo cambia dfemu
+    (`dfemu_flow_set_node`) antes de lanzar la automatización.
     """
-    faltan = sorted({"app", "dataflow", "target_file"} - set(params))
-    if faltan:
-        raise ValueError(f"faltan parámetros: {', '.join(faltan)}")
-    pasos: list[Bloque] = _variables_p(params)
-    if con_custom_code:
-        pasos += [raw_api("GET", "v1/dataflows/{ $.p_dataflow }"),
-                  custom_code(_JS_DATAFLOW, {"df": "{ $.rawAPIRequest }", "archivo": "{ $.p_target_file }"}),
-                  raw_api("PUT", "v1/dataflows/{ $.p_dataflow }", "{ $.customCode }")]
-    return [*pasos, do_reload("{ $.p_app }", wait=True), output("{ $.DoReload }")]
+    if set(params) != {"app"}:
+        raise ValueError("`dataflow_reload` solo acepta el parámetro `app` (id de la app del Data Flow)")
+    return [*_variables_p(params), do_reload("{ $.p_app }", wait=True), output("{ $.DoReload }")]
 
 
 def impala_writer(params: dict[str, str]) -> list[Bloque]:
@@ -238,14 +222,14 @@ def impala_writer(params: dict[str, str]) -> list[Bloque]:
     return script_reload({"app": params["app"], "source": params["source"], "table": params["table"]}, script)
 
 
-PLANTILLAS = ("script_reload", "dataflow_param", "impala_writer")
+PLANTILLAS = ("script_reload", "dataflow_reload", "impala_writer")
 
 
 def plantilla(nombre: str, params: dict[str, str], script_template: str = "") -> list[Bloque]:
     if nombre == "script_reload":
         return script_reload(params, script_template)
-    if nombre == "dataflow_param":
-        return dataflow_param(params)
+    if nombre == "dataflow_reload":
+        return dataflow_reload(params)
     if nombre == "impala_writer":
         return impala_writer(params)
     raise ValueError(f"plantilla desconocida: {nombre}; usa una de: {', '.join(PLANTILLAS)}")

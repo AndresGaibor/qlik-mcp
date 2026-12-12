@@ -131,7 +131,7 @@ GUIDE = {
         "- `dfemu_automation_list` lista las automatizaciones visibles (marca las escribibles).\n"
         "- antes de crear una, lee una existente con `dfemu_automation_show` y copia su forma de `workspace`.\n"
         "- `dfemu_automation_create` / `dfemu_automation_update` aceptan `workspace` como objeto o `workspace_file`.\n"
-        "- `dfemu_automation_template` crea una automatizacion desde `script_reload`, `dataflow_param` o `impala_writer`.\n"
+        "- `dfemu_automation_template` crea una automatizacion desde `script_reload`, `dataflow_reload` o `impala_writer`.\n"
         "- un run no recibe inputs: fija los parametros `p_<clave>` con `dfemu_automation_set_params` y luego `dfemu_automation_run`.\n"
         "- `dfemu_automation_copy` y `dfemu_automation_delete` solo sobre objetos escribibles.\n"
         "- `dfemu_task_schedule` programa una tarea; una tarea deshabilitada no se puede arrancar."
@@ -589,7 +589,13 @@ class Tools:
         ref = self._app(app)
         self._check_write(ref.name, ref.space_id, "la app a recargar")
         r = reload.run(self.bridge(True), ref.app_id, wait_for=wait, timeout=float(timeout))
-        return f"{ref.name}: " + reload.summary(r)
+        texto = f"{ref.name}: " + reload.summary(r)
+        if r.get("status") != "FAILED":
+            return texto
+        # el log del motor trae la causa (conexion, archivo, sintaxis): se diagnostica como un error de herramienta
+        diagnosticos = diagnose.diagnose(redact.texto(r.get("log") or "", limite=4000))
+        acciones = [f"{USER_ACTION}: {d.pregunta}" for d in diagnosticos if d.necesita_usuario]
+        return "\n".join([*acciones, texto, *_lineas_diagnostico(diagnosticos)])
 
     # ----- edicion de grafos por API (sin navegador) -----
     def _graph_of(self, flow: str, escribir: bool = True) -> tuple[Any, dict, dict]:
@@ -681,12 +687,24 @@ class Tools:
         self._check_write(nombre, space_id, "el flujo nuevo")
         archivo = str(destino["file"])
         self._check_write(archivo, space_id, "el archivo de salida")
-        plantilla = remoto.target_template(self._flow(str(spec.get("target_from") or "emu_e2e_calidad")).app_id)
-        ajustes = plantilla.get("settings") if isinstance(plantilla.get("settings"), dict) else None
-        if ajustes is None or "fileName" not in ajustes:
-            raise Failed("la plantilla del destino no trae `settings.fileName`")
-        carpeta = str(ajustes["fileName"]).rpartition("/")[0]
-        ajustes["fileName"] = f"{carpeta}/{archivo}" if carpeta else archivo
+        conexion = str(destino.get("connection") or "")
+        if conexion and conexion != "DataFiles":
+            raise Failed(f"`target.connection` solo admite `DataFiles` (o omitirla): `{conexion}`")
+        if conexion:
+            # configuracion medida en un flujo con destino DataFiles: sin $datasourceId, el archivo va por nombre
+            nombre_espacio = next((str(s["name"]) for s in remoto.spaces() if s["id"] == space_id), "")
+            base_nombre, punto, ext = archivo.rpartition(".")
+            plantilla = {"$state": "CONFIGURED", "name": str(destino.get("label") or "Destino"),
+                         "settings": {"connectionName": "DataFiles", "extension": ext if punto else "csv",
+                                      "fileName": base_nombre if punto else archivo, "format": "txt",
+                                      "spaceName": nombre_espacio, "treatAsRelative": False}}
+        else:
+            plantilla = remoto.target_template(self._flow(str(spec.get("target_from") or "emu_e2e_calidad")).app_id)
+            ajustes = plantilla.get("settings") if isinstance(plantilla.get("settings"), dict) else None
+            if ajustes is None or "fileName" not in ajustes:
+                raise Failed("la plantilla del destino no trae `settings.fileName`")
+            carpeta = str(ajustes["fileName"]).rpartition("/")[0]
+            ajustes["fileName"] = f"{carpeta}/{archivo}" if carpeta else archivo
         nuevo = remoto.create(nombre, space_id)
         try:
             grafo = (remoto.pull(nuevo.app_id).get("dataflow") or {}).get("graph") or {"nodes": [], "edges": []}
@@ -1514,9 +1532,9 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
     "dfemu_automation_set_enabled": ("write", "Habilita o deshabilita una automatizacion emu_.", _schema(
         {"automation": _S, "enabled": _B}, ["automation"]), "automation_set_enabled"),
     "dfemu_automation_template": ("write",
-                                  "Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_param, impala_writer).",
+                                  "Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_reload, impala_writer).",
                                   _schema({"template": {"type": "string",
-                                                        "enum": ["script_reload", "dataflow_param", "impala_writer"]},
+                                                        "enum": ["script_reload", "dataflow_reload", "impala_writer"]},
                                            "name": _S, "space": _S, "params": {"type": "object"},
                                            "script_template": _S}, ["template", "name", "params"]),
                                   "automation_template"),

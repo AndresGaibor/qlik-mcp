@@ -20,6 +20,9 @@ class FakeRemote:
         assert value in ("", SANDBOX_SPACE_ID)
         return SANDBOX_SPACE_ID
 
+    def spaces(self):
+        return [{"id": SANDBOX_SPACE_ID, "name": "Espacio de pruebas"}]
+
     def find(self, name):
         assert name == "emu_e2e_calidad"
         return FlowRef(name, BASE, SANDBOX_SPACE_ID)
@@ -81,6 +84,31 @@ def test_flow_build_creates_sources_and_rewrites_target_file():
     assert target["component"]["properties"]["configuration"]["settings"]["fileName"] == "salidas/emu_resultado.csv"
     assert len(graph["edges"]) == 1
     assert remote.discarded == []
+
+
+def test_flow_build_con_destino_datafiles_no_usa_datasource_ni_plantilla():
+    remote = FakeRemote()
+    remote.target_template = lambda app_id: pytest.fail("no debe leer la plantilla")
+    tools = mcp.Tools(remote_factory=lambda _apply: remote, env={"DFEMU_MCP_STATE_DIR": "out/test-state"})
+    tools.flow_build({
+        "name": "emu_nuevo",
+        "sources": [{"dataset": "ventas.csv", "label": "ventas"}],
+        "target": {"file": "emu_salida.csv", "label": "Destino", "after": "ventas", "connection": "DataFiles"},
+    })
+    destino = next(n for n in remote.pushed[0][1]["nodes"] if n["label"] == "Destino")
+    config = destino["component"]["properties"]["configuration"]
+    assert config["settings"] == {"connectionName": "DataFiles", "extension": "csv", "fileName": "emu_salida",
+                                  "format": "txt", "spaceName": "Espacio de pruebas", "treatAsRelative": False}
+    assert "$datasourceId" not in config
+
+
+def test_flow_build_rechaza_otra_conexion_de_destino():
+    remote = FakeRemote()
+    tools = mcp.Tools(remote_factory=lambda _apply: remote, env={"DFEMU_MCP_STATE_DIR": "out/test-state"})
+    with pytest.raises(mcp.Failed, match="DataFiles"):
+        tools.flow_build({"name": "emu_nuevo", "sources": [{"dataset": "ventas.csv"}],
+                          "target": {"file": "emu_x.csv", "connection": "GDDestino"}})
+    assert remote.pushed == [] and remote.discarded == []
 
 
 def test_flow_build_rejects_non_emulator_name_before_creating():

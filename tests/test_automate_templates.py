@@ -34,12 +34,6 @@ def _entrada(bloque, entrada_id):
     return next(i for i in bloque["inputs"] if i["id"] == entrada_id)["value"]
 
 
-@pytest.fixture
-def espera_medida(monkeypatch):
-    # Etiqueta de prueba: la real sin medir (ver at.MODO_ESPERA). Solo prueba la forma del bloque.
-    monkeypatch.setattr(at, "MODO_ESPERA", "etiqueta de prueba")
-
-
 def test_build_workspace_encadena_start_pasos_y_stop():
     ws = at.build_workspace([at.variable("p_x", "1"), at.output("{ $.p_x }")])
     bloques = ws["blocks"]
@@ -57,7 +51,7 @@ def test_build_workspace_declara_cada_variable_una_vez():
     assert ws["variables"] == [{"guid": v["variableGuid"], "name": "p_x", "type": "string"}]
 
 
-def test_script_reload_sustituye_huecos_por_variables(espera_medida):
+def test_script_reload_sustituye_huecos_por_variables():
     steps = at.script_reload({"app": A, "tabla": "emu_t"}, "LOAD * FROM [{{tabla}}];")
     bloques = at.build_workspace(steps)["blocks"]
     assert _valor(bloques, "p_app") == A
@@ -68,15 +62,14 @@ def test_script_reload_sustituye_huecos_por_variables(espera_medida):
     assert _entrada(carga, at.ENTRADA_SET_SCRIPT) == "{ $.Script }"
 
 
-def test_script_reload_rechaza_hueco_sin_valor(espera_medida):
+def test_script_reload_rechaza_hueco_sin_valor():
     with pytest.raises(ValueError, match="sin valor en `params`"):
         at.script_reload({"app": A}, "LOAD * FROM [{{tabla}}];")
 
 
-def test_do_reload_esperar_sin_etiqueta_medida_falla(monkeypatch):
-    monkeypatch.setattr(at, "MODO_ESPERA", None)
-    with pytest.raises(ValueError, match="sin medir"):
-        at.do_reload(A, wait=True)
+def test_do_reload_esperar_deja_el_modo_por_omision():
+    bloque = at.do_reload(A, wait=True)
+    assert _entrada(bloque, at.ENTRADA_RELOAD_MODO) is None
 
 
 def test_do_reload_continuar_usa_la_opcion_medida():
@@ -84,17 +77,17 @@ def test_do_reload_continuar_usa_la_opcion_medida():
     assert _entrada(bloque, at.ENTRADA_RELOAD_MODO) == at.MODO_CONTINUAR
 
 
-def test_raw_api_put_sin_medir_falla():
-    with pytest.raises(ValueError, match="PUT"):
-        at.raw_api("PUT", "v1/dataflows/x", "{ $.customCode }")
+def test_raw_api_rechaza_un_metodo_desconocido():
+    with pytest.raises(ValueError, match="TRACE"):
+        at.raw_api("TRACE", "v1/dataflows/x")
 
 
-def test_dataflow_param_necesita_el_put_medido(espera_medida):
-    with pytest.raises(ValueError, match="PUT"):
-        at.dataflow_param({"app": A, "dataflow": "x" * 24, "target_file": "emu_t"})
+def test_raw_api_get_usa_el_id_medido_y_put_el_nombre():
+    assert _entrada(at.raw_api("GET", "v1/x"), at.ENTRADA_RAW_METODO) == at.HTTP_OPCIONES["GET"]
+    assert _entrada(at.raw_api("PUT", "v1/x", "{ $.c }"), at.ENTRADA_RAW_METODO) == "PUT"
 
 
-def test_impala_writer_sustituye_tabla_y_fuente_por_variables(espera_medida):
+def test_impala_writer_sustituye_tabla_y_fuente_por_variables():
     steps = at.impala_writer({"app": A, "connection": "Espacio de prueba:Conexion Impala",
                               "mode": "replace", "table": "emu_demo_trx", "source": "lib://Espacio:DataFiles/x.csv"})
     bloques = at.build_workspace(steps)["blocks"]
@@ -118,7 +111,7 @@ def _rutas(ws):
     }
 
 
-def test_set_params_cambia_solo_la_variable_pedida(espera_medida):
+def test_set_params_cambia_solo_la_variable_pedida():
     ws = at.build_workspace(at.script_reload({"app": A, "table": "emu_uno"}, "LOAD {{table}};"))
     runner = FakeRunner(_rutas(ws))
     b = Bridge(runner=runner, apply=True)
@@ -129,7 +122,7 @@ def test_set_params_cambia_solo_la_variable_pedida(espera_medida):
     assert _valor(bloques, "p_app") == A
 
 
-def test_set_params_rechaza_clave_desconocida_sin_escribir(espera_medida):
+def test_set_params_rechaza_clave_desconocida_sin_escribir():
     ws = at.build_workspace(at.script_reload({"app": A, "table": "emu_uno"}, "LOAD {{table}};"))
     runner = FakeRunner(_rutas(ws))
     with pytest.raises(ValueError, match="parámetros desconocidos: nope"):
@@ -137,7 +130,7 @@ def test_set_params_rechaza_clave_desconocida_sin_escribir(espera_medida):
     assert not [c for c in runner.calls if c[0] == "PUT"]
 
 
-def test_set_params_rechaza_tabla_sin_prefijo_sin_escribir(espera_medida):
+def test_set_params_rechaza_tabla_sin_prefijo_sin_escribir():
     ws = at.build_workspace(at.script_reload({"app": A, "table": "emu_uno"}, "LOAD {{table}};"))
     runner = FakeRunner(_rutas(ws))
     with pytest.raises(SafetyError):
@@ -145,6 +138,6 @@ def test_set_params_rechaza_tabla_sin_prefijo_sin_escribir(espera_medida):
     assert not [c for c in runner.calls if c[0] == "PUT"]
 
 
-def test_el_espacio_de_trabajo_no_lleva_datos_del_tenant(espera_medida):
+def test_el_espacio_de_trabajo_no_lleva_datos_del_tenant():
     ws = at.build_workspace(at.script_reload({"app": A, "table": "emu_uno"}, "LOAD {{table}};"))
     assert "qlikcloud" not in json.dumps(ws)

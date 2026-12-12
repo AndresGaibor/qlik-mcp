@@ -59,7 +59,7 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_automation_set_params` | write | Fija los parametros p_<clave> de una automatizacion emu_ creada desde plantilla. |
 | `dfemu_automation_show` | read | Definicion completa de una automatizacion. |
 | `dfemu_automation_stop` | execute | Para una ejecucion en curso (exige confirm). |
-| `dfemu_automation_template` | write | Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_param, impala_writer). |
+| `dfemu_automation_template` | write | Crea una automatizacion emu_ desde una plantilla (script_reload, dataflow_reload, impala_writer). |
 | `dfemu_automation_update` | write | Cambia nombre, descripcion o workspace de una automatizacion emu_. |
 | `dfemu_batch_cancel` | local | Cancela un lote entre llamadas. |
 | `dfemu_batch_list` | local | Ultimos lotes con su estado. |
