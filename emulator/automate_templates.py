@@ -18,6 +18,7 @@ import itertools
 import json
 import re
 import uuid
+from copy import deepcopy
 from typing import Any
 
 from . import automate, impala, policy
@@ -345,9 +346,14 @@ def plantilla(nombre: str, params: dict[str, str], script_template: str = "") ->
     raise ValueError(f"plantilla desconocida: {nombre}; usa una de: {', '.join(PLANTILLAS)}")
 
 
-def set_params(bridge: Bridge, automation_id: str, params: dict[str, str]) -> dict[str, Any]:
-    """Cambia el valor de `p_<clave>` en la automatización; no toca nada más."""
-    ws = automate.show(bridge, automation_id).get("workspace") or {}
+def aplica_params(workspace: dict[str, Any], params: object) -> dict[str, Any]:
+    """Copia de `workspace` con cada `p_<clave>` de `params` cambiado; sin tocar el original ni la red.
+
+    Solo acepta claves que ya existen como `p_` en el workspace y valores de texto validados por `_valida_valor`.
+    """
+    if not isinstance(params, dict):
+        raise ValueError("`params` debe ser un objeto clave-valor")
+    ws = deepcopy(workspace)
     bloques: list[Bloque] = ws.get("blocks") or []
     variables = [b for b in bloques if b.get("type") == "VariableBlock" and str(b.get("name", "")).startswith("p_")]
     aceptados = sorted(str(b["name"])[2:] for b in variables)
@@ -360,4 +366,10 @@ def set_params(bridge: Bridge, automation_id: str, params: dict[str, str]) -> di
         clave = str(b["name"])[2:]
         if clave in valores:
             b["operations"][0]["value"] = valores[clave]
-    return automate.set(bridge, automation_id, workspace=ws)
+    return ws
+
+
+def set_params(bridge: Bridge, automation_id: str, params: dict[str, str]) -> dict[str, Any]:
+    """Cambia el valor de `p_<clave>` en la automatización; no toca nada más."""
+    ws = automate.show(bridge, automation_id).get("workspace") or {}
+    return automate.set(bridge, automation_id, workspace=aplica_params(ws, params))

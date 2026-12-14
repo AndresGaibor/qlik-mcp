@@ -54,6 +54,86 @@ class FakeRemote:
         self.discarded.append(app_id)
 
 
+class TemplateRemote(FakeRemote):
+    def flow_graph(self, app_id):
+        return self.pull(app_id)["dataflow"]["graph"]
+
+    def list_dataflows(self, space_id):
+        return [self.find("emu_e2e_calidad")]
+
+    def clone(self, base, name, space_id):
+        assert base == BASE
+        return self.create(name, space_id)
+
+    def pull(self, app_id):
+        assert app_id in (BASE, NEW_APP)
+        return {"appId": app_id, "dataflowId": "c" * 24, "dataflow": {"graph": {"nodes": [
+            {"id": "p1", "label": "Pivotar", "type": "processor", "component": {
+                "type": "pivot", "properties": {"configuration": {
+                    "schemaEntityId": app_id, "aggregation": "ONLY", "valueField": "venta"}}}},
+            {"id": "s1", "label": "Sub", "type": "processor", "component": {
+                "type": "subflow", "properties": {"configuration": {"dataflowId": app_id}}}},
+        ], "edges": []}}}
+
+
+def test_busqueda_incompleta_distingue_plantillas_de_solo_lectura(tmp_path):
+    from emulator.bridge import BridgeError
+
+    remote = TemplateRemote()
+    remote.list_dataflows = lambda sid: [FlowRef("base", BASE, sid), FlowRef("privado", NEW_APP, sid)]
+
+    def graph(app_id):
+        if app_id == NEW_APP:
+            raise BridgeError("sin permiso")
+        return remote.pull(app_id)["dataflow"]["graph"]
+
+    remote.flow_graph = graph
+    server = mcp.Server(tools=mcp.Tools(root=tmp_path, remote_factory=lambda _: remote), env={})
+    response = server.call("dfemu_flow_list", {"processor": "pivot"})["content"][0]["text"]
+    assert "base" in response and "[solo lectura]" in response and "incompleta" in response
+    assert "privado" not in response
+    assert server.call("dfemu_flow_list", {"processor": "inventado"})["isError"]
+
+
+def test_descubre_y_adapta_plantilla_del_clon_sin_interfaz(tmp_path):
+    import json
+
+    remote = TemplateRemote()
+    tools = mcp.Tools(root=tmp_path, remote_factory=lambda _: remote, env={})
+    assert "emu_e2e_calidad" in tools.flow_list(processor="pivot")
+    assert "emu_e2e_calidad" not in tools.flow_list(processor="script")
+    result = tools.flow_clone("emu_e2e_calidad", "emu_nuevo", configs={"Pivotar": {"aggregation": "SUM"}})
+    assert "VALID" in result and NEW_APP in result
+    clone, graph = remote.pushed[0]
+    assert clone.app_id == NEW_APP
+    pivot, sub = graph["nodes"]
+    assert pivot["component"]["properties"]["configuration"] == {
+        "schemaEntityId": NEW_APP, "aggregation": "SUM", "valueField": "venta"}
+    assert sub["component"]["properties"]["configuration"]["dataflowId"] == NEW_APP
+    backup = json.loads(next((tmp_path / "out/backups").glob("*.json")).read_text(encoding="utf-8"))
+    assert backup["dataflow"]["graph"]["nodes"][0]["component"]["properties"]["configuration"]["aggregation"] == "ONLY"
+    assert not remote.discarded
+
+
+@pytest.mark.parametrize("configs", [{"Pivotar": {"schemaEntityId": "otro"}}, {"Sub": {"dataflowId": BASE}},
+                                     {"Pivotar": {"aggregation": "SUM"}, "p1": {"aggregation": "ONLY"}}])
+def test_plantilla_no_permite_reasignar_ids_ni_duplicar_nodos(tmp_path, configs):
+    remote = TemplateRemote()
+    tools = mcp.Tools(root=tmp_path, remote_factory=lambda _: remote)
+    with pytest.raises(mcp.Failed):
+        tools.flow_clone("emu_e2e_calidad", "emu_nuevo", configs=configs)
+    assert not remote.pushed and remote.discarded == [NEW_APP]
+
+
+def test_plantilla_invalida_descarta_solo_la_copia(tmp_path):
+    remote = TemplateRemote()
+    remote.push_graph = lambda *_: PushResult({"status": "INVALID"}, "")
+    tools = mcp.Tools(root=tmp_path, remote_factory=lambda _: remote)
+    with pytest.raises(mcp.Failed, match="INVALID"):
+        tools.flow_clone("emu_e2e_calidad", "emu_nuevo", configs={"Pivotar": {"aggregation": "SUM"}})
+    assert remote.discarded == [NEW_APP]
+
+
 def test_flow_build_rechaza_un_pivot_sin_interfaz():
     remote = FakeRemote()
     tools = mcp.Tools(remote_factory=lambda _apply: remote, env={"DFEMU_MCP_STATE_DIR": "out/test-state"})

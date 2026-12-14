@@ -157,6 +157,11 @@ Medición el 2026-11-23 sobre los 18 scripts distintos de `out/corpus*/`: 3 se t
 
 ## 9 quater. Processors: emulador frente al tenant
 
+**Plantillas por API (2026-12-14).** `dfemu_flow_list` con `processor: pivot` en el espacio de
+pruebas, sin interfaz y con escrituras deshabilitadas: cero flujos coincidentes y ningún grafo
+reportado como ilegible. No se pudo comprobar la adaptación de un Pivot real. No es un inventario
+de otros espacios ni una prueba de que la clonación de Pivot sea imposible.
+
 Verificado el 2026-11-23 con `scripts/processor_battery.py`: **129 casos**: 115 individuales y 3 cadenas más (`clientes` → un processor → destino; los joins usan un `fork` con una rama filtrada) y 11 cadenas de 3 o 4 pasos (ver más abajo), ejecutados en el emulador y, con el mismo grafo, en el tenant (clon `emu_v_*` del flujo base, script generado por Qlik, app `emu_oracle_*`), comparando huellas. Los casos están en `scripts/processor_battery_cases.json`. **Resultado final: los 129 coinciden** (111 el 2026-11-23 y 15 variantes descubiertas con la interfaz el 2026-11-24; en estas, `ROUND`/`CEIL`/`FLOOR` con precisión > 0 diferían solo en los decimales fijos y se corrigieron) (contenido, y orden y formato de las 8 primeras filas, salvo lo indicado en "Orden y formato"). La primera pasada (15 casos) dio diferencias en todos; las 11 cadenas coincidieron a la primera una vez corregidos los processors sueltos.
 
 ### Cómo mide el tenant (importante)

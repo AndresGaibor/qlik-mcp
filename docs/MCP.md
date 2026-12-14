@@ -35,6 +35,27 @@ El servidor hereda el entorno: usa el contexto de la CLI de Qlik y `dfemu.local.
 resto de comandos. Sin esos datos responde a las herramientas locales (guía, catálogo, traducción,
 búsqueda en la documentación) y falla con un mensaje claro en las que hablan con el tenant.
 
+## Reutilizar plantillas solo por API
+
+No hace falta una sesión de navegador. Mantén `DFEMU_MCP_ALLOW_UI=0`. Estas operaciones no recargan
+apps ni arrancan automatizaciones. Revisa los destinos heredados antes de ejecutar una copia.
+
+- **Data Flow:** `dfemu_flow_list` con `{"processor":"pivot"}` consulta los grafos del espacio y señala
+  si alguno no se pudo leer. Busca la etiqueta exacta con `dfemu_flow_get`. Usa `dfemu_flow_clone` con
+  `{"base":"emu_base","name":"emu_copia","configs":{"Pivotar":{"aggregation":"SUM"}}}`.
+  `configs` mezcla los ajustes de cada processor en el grafo del clon; conserva fuentes y referencias
+  propias de la copia, hace backup y descarta la copia si el resultado no es `VALID`. No crea esquemas.
+  El ejemplo necesita una plantilla Pivot existente; no se ha verificado con un Pivot real.
+  Para modificar el código de un nodo Script usa `dfemu_flow_from_script_template`.
+- **Automate:** en `dfemu_automation_create`, usa `base` con el id de una automatización permitida por
+  la política de escritura (por defecto `emu_*` en el espacio de pruebas) en lugar
+  de `workspace` o `workspace_file`. Con `params: {"tipo":"ventas"}` ajustas `p_tipo` si existe.
+  El workspace conserva las referencias de la plantilla; esto no crea conexiones ni credenciales.
+- **Qlik Script:** `dfemu_app_create` con `{"base":"emu_base","name":"emu_copia",
+  "replacements":{"emu_enero.qvd":"emu_febrero.qvd"}}` crea otra app a partir del script.
+  Cada literal debe aparecer una sola vez y no solaparse con otro. La validación de sintaxis no
+  comprueba que los archivos existan.
+
 ## Herramientas
 
 Setenta y siete, agrupadas por área (la tabla la genera `dfemu mcp --markdown` desde el registro).
@@ -43,7 +64,7 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 <!-- herramientas:inicio -->
 | Herramienta | Riesgo | Para qué |
 | --- | --- | --- |
-| `dfemu_app_create` | write | Crea una app de Qlik script. Valida el script antes y no deja nada creado si falla. El script va en `script` o en `path`. |
+| `dfemu_app_create` | write | Crea una app de Qlik script. Valida el script antes y no deja nada creado si falla. Usa script, path o base con replacements opcionales. |
 | `dfemu_app_data_model` | read | Tablas y campos del modelo de una app (vía CLI). |
 | `dfemu_app_eval` | read | Evalúa una expresión de Qlik en una app (vía CLI). |
 | `dfemu_app_list` | read | Apps de script y dataflows visibles, con marca de escribible. |
@@ -217,8 +238,8 @@ vía que queda para esos nodos, y por eso está a un comando en vez de en un scr
 
 ## Límites conocidos
 
-- `pivot`, `map-fields`, `subflow` y el nodo `script` no se pueden crear por API en este tenant; para
-  esos está `dfemu flow types` / `dfemu flow add` sobre la sesión de Chrome ya iniciada.
+- `pivot` y el nodo `script` necesitan un esquema ya registrado. `map-fields` requiere conectar `LOOKUP`;
+  para conservar un subflow clona su flujo base. Consulta los [límites medidos](banco-de-pruebas/07-limitaciones-ui.md).
 - Las herramientas que hablan con el tenant dependen de la configuración de `dfemu setup`: sin
   contexto de la CLI de Qlik devuelven el error del Bridge tal cual, sin reintentos.
 - `dfemu_battery_run` escribe objetos `emu_` temporales y los borra al terminar; cuesta una ejecución

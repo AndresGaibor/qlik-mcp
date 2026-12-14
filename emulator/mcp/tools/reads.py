@@ -27,12 +27,36 @@ class ReadTools(ToolsBase):
         lines += [f"- {a['name']} ({a['id']})" for a in autos] or ["- (ninguna)"]
         return "\n".join(lines)
 
-    def flow_list(self, space: str = "") -> str:
+    def flow_list(self, space: str = "", processor: str = "") -> str:
+        from ...bridge import BridgeError
+
         remote = self.remote(False)
         refs = remote.list_dataflows(remote.space_id(space))
-        escribibles = [f for f in refs if policy.load().writable(f.name, f.space_id)]
+        unreadable = 0
+        if processor:
+            from ...flowctl import PROCESSORS
+
+            if processor not in PROCESSORS:
+                raise Failed("processor desconocido; consulta dfemu_processors")
+            matches = []
+            for ref in refs:
+                try:
+                    graph = remote.flow_graph(ref.app_id)
+                except BridgeError:
+                    unreadable += 1
+                    continue
+                if any((n.get("component") or {}).get("type") == processor for n in graph.get("nodes", [])):
+                    matches.append(ref)
+            refs = matches
+        permissions = policy.load()
+        escribibles = [f for f in refs if permissions.writable(f.name, f.space_id)]
         lines = [f"{len(refs)} flujos visibles; {len(escribibles)} escribibles por la lista de permitidos", ""]
         lines += [f"- {f.name} ({f.app_id}) [escribible]" for f in escribibles] or ["- (ninguno escribible)"]
+        if processor:
+            lines += [f"- {f.name} ({f.app_id}) [solo lectura]" for f in refs
+                      if not permissions.writable(f.name, f.space_id)]
+        if unreadable:
+            lines.append(f"búsqueda incompleta: {unreadable} grafos no legibles")
         return "\n".join(lines)
 
     def flow_get(self, flow: str, format: str = "summary") -> str:

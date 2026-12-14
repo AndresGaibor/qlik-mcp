@@ -172,12 +172,17 @@ class Remote:
         """Filtra por nombre en el servidor y, si no aparece, recorre todas las apps."""
         consultas: tuple[dict[str, str | int], ...] = ({"resourceType": "app", "name": name}, {"resourceType": "app"})
         for consulta in consultas:
+            match = None
             for it in self.items(consulta):
                 if it.get("name") != name or (subtype is not None and it.get("resourceSubType") != subtype):
                     continue
                 ref = _ref(it)
                 if ref is not None:
-                    return ref
+                    if match is not None and match.app_id != ref.app_id:
+                        raise BridgeError(f"nombre ambiguo `{name}`: hay varias coincidencias; usa el id")
+                    match = ref
+            if match is not None:
+                return match
         raise BridgeError(f"no existe {'un flujo' if subtype else 'una app'} `{name}`")
 
     def connections(self, space_id: str | None) -> list[dict[str, Any]]:
@@ -321,6 +326,13 @@ class Remote:
             raise BridgeError("respuesta sin dataflowId al crear el flujo")
         app_id = ((resp.get("details") or {}).get("attributes") or {}).get("id") or resp.get("id")
         return Clone(_check(app_id), _check(resp["dataflowId"]), name)
+
+    def flow_graph(self, app_id: str) -> dict[str, Any]:
+        """Solo el grafo: buscar plantillas no requiere leer el script de cada app."""
+        graph = self._get(f"v1/dataflows/{_check(self.dataflow_id(app_id))}", "graph")
+        if not isinstance(graph, dict):
+            raise BridgeError("respuesta sin grafo legible")
+        return graph
 
     def target_template(self, base_app_id: str) -> dict:
         """Configuracion del destino de otro flujo, para no inventar el conector de salida.

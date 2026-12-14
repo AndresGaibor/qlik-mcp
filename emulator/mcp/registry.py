@@ -18,7 +18,8 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
         {"mode": {"type": "string", "enum": list(GUIDE), "default": "overview"}}), "guide"),
     "dfemu_status": ("read", "Que objetos emu_ hay ahora en el espacio de pruebas.", _schema({}), "status"),
     "dfemu_flow_list": ("read", "Flujos visibles (opcional un espacio) y cuales son escribibles por la política.",
-                        _schema({"space": _S}), "flow_list"),
+                        _schema({"space": _S, "processor": {"type": "string", "description":
+                            "Busca plantillas con este tipo de processor; lee cada grafo del espacio."}}), "flow_list"),
     "dfemu_flow_build": ("write", ("Construye un flujo declarativo (fuentes, pasos y destino) y sube el grafo una sola "
                                    "vez. Valida nombre, tipos y prefijos antes de tocar el tenant."), _schema(
         {"spec": {"type": "object"}, "spec_file": _S}), "flow_build"),
@@ -34,7 +35,10 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
     "dfemu_flow_push": ("write", "Sube un grafo a un clon emu_ del flujo base.", _schema(
         {"base": _S, "name": _S, "graph": {"type": "object"}, "graph_file": _S}, ["base", "name"]), "flow_push"),
     "dfemu_automation_create": ("write", "Crea una automatizacion emu_.", _schema(
-        {"name": _S, "description": _S, "space": _S, "workspace": {"type": "object"}, "workspace_file": _S},
+        {"name": _S, "description": _S, "space": _S, "workspace": {"type": "object"}, "workspace_file": _S,
+         "base": {"type": "string", "description": "Automatización plantilla en lugar de workspace."},
+         "params": {"type": "object", "additionalProperties": _S,
+                    "description": "Parámetros de texto de la plantilla, sin el prefijo p_."}},
         ["name"]), "automation_create"),
     "dfemu_automation_set_enabled": ("write", "Habilita o deshabilita una automatizacion emu_.", _schema(
         {"automation": _S, "enabled": _B}, ["automation"]), "automation_set_enabled"),
@@ -68,7 +72,10 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
         {"case": _S, "confirm": _B}, ["case"]), "battery_run"),
     # ----- edicion de grafos (API) -----
     "dfemu_flow_clone": ("write", "Clona un flujo base en un flujo nuevo (escribible por la política).", _schema(
-        {"base": _S, "name": _S, "space": _S}, ["base", "name"]), "flow_clone"),
+        {"base": _S, "name": _S, "space": _S, "configs": {"type": "object", "minProperties": 1,
+         "additionalProperties": {"type": "object", "minProperties": 1},
+         "description": "Configuración parcial por etiqueta o id de processor del clon. Solo conserva clones VALID."}},
+        ["base", "name"]), "flow_clone"),
     "dfemu_flow_add_node": ("write",
                             ("Inserta un processor tras un nodo y sube el grafo (acepta el tipo o el nombre de la paleta). "
                              "`feed` conecta entradas extra: {LOOKUP: 'filtro:REJECT'} (obligatoria en map-fields)."),
@@ -151,8 +158,9 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
     "dfemu_app_list": ("read", "Apps de script y dataflows visibles, con marca de escribible.", _schema(
         {"space": _S, "query": _S}), "app_list"),
     "dfemu_app_create": ("write", ("Crea una app de Qlik script. Valida el script antes y no deja nada creado si falla. "
-                                   "El script va en `script` o en `path`."), _schema(
-        {"name": _S, "space": _S, "script": _S, "path": _S}, ["name"]), "app_create"),
+                                   "Usa script, path o base con replacements opcionales."), _schema(
+        {"name": _S, "space": _S, "script": _S, "path": _S, "base": _S,
+         "replacements": {"type": "object", "additionalProperties": _S}}, ["name"]), "app_create"),
     "dfemu_app_data_model": ("read", "Tablas y campos del modelo de una app (vía CLI).", _schema(
         {"app": _S}, ["app"]), "app_data_model"),
     "dfemu_app_eval": ("read", "Evalúa una expresión de Qlik en una app (vía CLI).", _schema(

@@ -22,17 +22,43 @@ class AutomationTools(ToolsBase):
     """Automatizaciones de Qlik Cloud: crear, actualizar, ejecutar y leer runs."""
 
     def automation_create(self, name: str, description: str = "", space: str = "",
-                          workspace: dict[str, Any] | None = None, workspace_file: str = "") -> str:
+                          workspace: dict[str, Any] | None = None, workspace_file: str = "",
+                          base: str = "", params: dict[str, Any] | None = None) -> str:
+        """Crea una automatizacion vacia, desde un `workspace`, o desde el de `base` con sus `p_` cambiados.
+
+        `base` es el id de una automatizacion existente: solo se lee, nunca se modifica.
+        """
         from ... import automate
 
         if workspace_file:
             if workspace is not None:
                 raise Failed("pasa `workspace` o `workspace_file`, no ambos")
             workspace = jsonio.read_object(workspace_file)
+        if base and workspace is not None:
+            raise Failed("pasa `base` o `workspace`/`workspace_file`, no ambos")
+        if params is not None and not base:
+            raise Failed("`params` necesita `base`: los parametros p_ se toman de esa automatizacion")
         space_id = self.remote(False).space_id(space)
         self._check_write(name, space_id, "el nombre de la automatizacion")
+        if base:
+            workspace = self._workspace_de_base(base, {} if params is None else params)
         a = automate.new(self.bridge(True), name, workspace, description, space_id)
-        return f"automatizacion creada: {a.get('name')} ({a.get('id')})"
+        origen = f" desde {base} (parametros: {', '.join(sorted(params or {})) or 'ninguno'})" if base else ""
+        return f"automatizacion creada: {a.get('name')} ({a.get('id')}){origen}"
+
+    def _workspace_de_base(self, base: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Copia del workspace de `base` con sus `p_` cambiados; los valores pasan por la misma validación que `set_params`.
+
+        Solo se lee la automatización base: el cambio se hace sobre la copia y la creación es un POST nuevo.
+        """
+        from ... import automate, automate_templates
+
+        source = automate.show(self.bridge(False), base)
+        self._check_write(source.get("name", ""), source.get("spaceId", ""), "la automatización plantilla")
+        ws = source.get("workspace")
+        if not isinstance(ws, dict):
+            raise Failed(f"{base} no tiene workspace que copiar")
+        return automate_templates.aplica_params(ws, params)
 
     def automation_set_enabled(self, automation: str, enabled: bool = True) -> str:
         from ... import automate
@@ -97,8 +123,6 @@ class AutomationTools(ToolsBase):
     def automation_set_params(self, automation: str, params: dict[str, Any]) -> str:
         from ... import automate_templates
 
-        if not all(isinstance(v, str) for v in params.values()):
-            raise Failed("`params`: todos los valores deben ser texto")
         a = automate_templates.set_params(self.bridge(True), automation, params)
         return f"{a.get('name')}: parametros fijados ({', '.join(sorted(params)) or 'ninguno'})"
 

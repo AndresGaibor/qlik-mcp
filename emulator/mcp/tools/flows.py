@@ -71,7 +71,8 @@ class FlowTools(ToolsBase):
     def _sin_interfaz(self, tipo: str) -> None:
         if tipo in UI_ONLY_PROCESSORS and self.env.get("DFEMU_MCP_ALLOW_UI", "0") != "1":
             raise Failed(f"el processor `{tipo}` necesita la interfaz (schemaEntityId) y está desactivado; "
-                         "ver docs/banco-de-pruebas/07-limitaciones-ui.md o activa DFEMU_MCP_ALLOW_UI=1")
+                         f"busca una plantilla con dfemu_flow_list(processor='{tipo}') y usa dfemu_flow_clone; "
+                         "ver docs/banco-de-pruebas/07-limitaciones-ui.md")
 
     def flow_add_node(self, flow: str, type: str, after: str, config: dict | None = None, label: str = "",
                       feed: dict | None = None) -> str:
@@ -216,13 +217,44 @@ class FlowTools(ToolsBase):
         ref, dump, graph = self._graph_of(flow)
         return self._push(ref, dump, flowctl.remove_node(graph, node), f"nodo {node} quitado y aristas reconectadas")
 
-    def flow_clone(self, base: str, name: str, space: str = "") -> str:
+    def flow_clone(self, base: str, name: str, space: str = "", configs: dict[str, dict] | None = None) -> str:
+        from ... import flowctl
+
+        if configs is not None and (not isinstance(configs, dict) or not configs or
+                                    any(not key or not isinstance(v, dict) or not v for key, v in configs.items())):
+            raise Failed("configs requiere {etiqueta o id: configuración no vacía}")
         ref = self._flow(base)
         remoto = self.remote(True)
         space_id = remoto.space_id(space)
         self._check_write(name, space_id, "el nombre del clon")
         c = remoto.clone(ref.app_id, name, space_id)
-        return f"{name}: {c.app_id} (clon de {ref.name})"
+        if not configs:
+            return f"{name}: {c.app_id} (clon de {ref.name})"
+        try:
+            # Solo el clon conoce sus nuevos ids de esquema, fuentes y subflows.
+            dump = remoto.pull(c.app_id)
+            graph = dump["dataflow"]["graph"]
+            changes = {}
+            for key, patch in configs.items():
+                node = flowctl.find_node(graph, key)
+                if node["id"] in changes:
+                    raise Failed(f"nodo repetido: {key}")
+                if node["type"] != "processor" or node["component"]["type"] in {"script", "subflow"}:
+                    raise Failed("solo processors configurables; para script usa dfemu_flow_from_script_template")
+                if {"schemaEntityId", "entityId", "dataflowId"} & patch.keys():
+                    raise Failed("los identificadores pertenecen al clon")
+                changes[node["id"]] = (node, patch)
+            backup = self._backup(name, dump)
+            for node, patch in changes.values():
+                flowctl.merge(node["component"].setdefault("properties", {}).setdefault("configuration", {}), patch)
+            validity = remoto.push_graph(c, graph).validity
+            if validity.get("status") != "VALID":
+                codes = [v.get("code") for v in validity.get("nodesConstraintViolations") or []]
+                raise Failed(f"plantilla: {validity.get('status')} {codes}")
+        except Exception:
+            remoto.discard(c.app_id)
+            raise
+        return f"{name}: {c.app_id} VALID (clon de {ref.name})\ncopia previa: {backup}"
 
     def flow_backup(self, flow: str) -> str:
         ref, dump, _graph = self._graph_of(flow)

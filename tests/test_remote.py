@@ -49,6 +49,20 @@ def make_bridge(routes_, tmp_path, apply=False):
     return Bridge(runner=runner, apply=apply, audit_path=str(tmp_path / "audit.jsonl")), runner
 
 
+def test_buscar_plantillas_no_requiere_permiso_para_leer_script(tmp_path):
+    endpoints = routes()
+    del endpoints["GET", f"v1/apps/{APP}/scripts/current"]
+    bridge, _ = make_bridge(endpoints, tmp_path)
+    assert Remote(bridge).flow_graph(APP) == DATAFLOW["graph"]
+
+
+def test_no_elige_una_plantilla_homonima_en_otro_espacio(tmp_path):
+    items = [ITEMS[0], {**ITEMS[1], "name": "fundamentos"}]
+    bridge, _ = make_bridge(routes(items=items), tmp_path)
+    with pytest.raises(BridgeError, match="ambiguo"):
+        Remote(bridge).find("fundamentos")
+
+
 def test_list_dataflows_filters_subtype_and_space(tmp_path):
     b, _ = make_bridge(routes(), tmp_path)
     remote = Remote(b)

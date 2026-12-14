@@ -1,9 +1,52 @@
 """Apps de Qlik script y tareas de recarga."""
 from __future__ import annotations
 
+from itertools import pairwise
+
 from ... import policy
-from ..core import Failed, _app_id, _read_script
+from ..core import Denied, Failed, _app_id, _read_script
 from .base import ToolsBase
+
+
+def _apariciones(texto: str, literal: str) -> tuple[int, int]:
+    """(veces, posicion): 0, 1, o 2 si aparece mas de una vez, sin materializar todas. Los solapados cuentan."""
+    i = texto.find(literal)
+    if i == -1:
+        return 0, -1
+    return (2 if texto.find(literal, i + 1) != -1 else 1), i
+
+
+def _sustituir(texto: str, reemplazos: object) -> str:
+    """Sustituye los literales explicitos `{antiguo: nuevo}` de `texto`.
+
+    Cada `antiguo` debe aparecer exactamente una vez: cero es no coincidencia y mas de uno es ambiguo (hay que
+    dar un literal mas largo que lo distinga). Los tramos no pueden solaparse. Asi todas las sustituciones se
+    aplican sobre el texto original en una sola pasada, y el resultado no depende del orden de las claves.
+    """
+    if not isinstance(reemplazos, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                                                   for k, v in reemplazos.items()):
+        raise Failed('replacements debe ser un objeto {"texto antiguo": "texto nuevo"} con cadenas')
+    tramos: list[tuple[int, int, str, int]] = []
+    for n, (antiguo, nuevo) in enumerate(reemplazos.items(), 1):
+        if not antiguo:
+            raise Failed(f"replacements: la clave #{n} esta vacia")
+        veces, ini = _apariciones(texto, antiguo)
+        if veces == 0:
+            raise Failed(f"replacements: la clave #{n} no coincide en el script")
+        if veces == 2:
+            raise Failed(f"replacements: la clave #{n} es ambigua, aparece mas de una vez; usa un literal mas largo")
+        tramos.append((ini, ini + len(antiguo), nuevo, n))
+    tramos.sort()
+    for previo, siguiente in pairwise(tramos):
+        if siguiente[0] < previo[1]:
+            raise Failed(f"replacements: las claves #{previo[3]} y #{siguiente[3]} se solapan; ambiguo")
+    partes: list[str] = []
+    cursor = 0
+    for ini, fin, nuevo, _ in tramos:
+        partes += [texto[cursor:ini], nuevo]
+        cursor = fin
+    partes.append(texto[cursor:])
+    return "".join(partes)
 
 
 class AppTools(ToolsBase):
@@ -97,24 +140,41 @@ class AppTools(ToolsBase):
             lineas.append(f"- {it.get('name')} ({_app_id(it)}) {tipo}{marca}")
         return "\n".join(lineas) or "sin apps"
 
-    def app_create(self, name: str, space: str = "", script: str = "", path: str = "") -> str:
-        if path:
-            script = self._ruta(path).read_text(encoding="utf-8")
+    def app_create(self, name: str, space: str = "", script: str = "", path: str = "", base: str = "",
+                   replacements: dict[str, str] | None = None) -> str:
+        """Crea una app de script. La fuente es `base` (script de otra app, por id o nombre), `script` o `path`;
+        `replacements` sustituye literales explicitos en ese texto. La app base solo se lee."""
+        if sum(1 for fuente in (base, script, path) if fuente) > 1:
+            raise Failed("pasa una sola fuente del script: `base` (otra app), `script` o `path`")
         remote = self.remote(True)
         sid = remote.space_id(space)
         self._check_write(name, sid, "la app nueva")
-        if script:
-            errores = self.bridge(False).script_validate(script)
+        origen = self._app(base) if base else None
+        if origen is not None:
+            texto = str(self.bridge(False).script_get(origen.app_id))
+        elif path:
+            texto = self._ruta(path).read_text(encoding="utf-8")
+        else:
+            texto = script
+        if replacements is not None:
+            texto = _sustituir(texto, replacements)
+        if texto:
+            try:
+                policy.check_sql(texto)  # la misma guarda que script_set, antes de crear nada
+            except policy.SafetyError as e:
+                raise Denied(str(e)) from e
+            errores = self.bridge(False).script_validate(texto)
             if errores:
                 raise Failed("el script no valida: " + "; ".join(str(e) for e in errores))
         app_id = remote.create_app(name, sid)
         try:
-            if script:
-                self.bridge(True).script_set(app_id, script)
+            if texto:
+                self.bridge(True).script_set(app_id, texto)
         except Exception:
             remote.discard(app_id)
             raise
-        return f"{name}: {app_id} creada ({len(script.splitlines())} lineas de script)"
+        de = f", copiado de {origen.name}" if origen is not None else ""
+        return f"{name}: {app_id} creada ({len(texto.splitlines())} lineas de script{de})"
 
     def app_data_model(self, app: str) -> str:
         ref = self._app(app)
