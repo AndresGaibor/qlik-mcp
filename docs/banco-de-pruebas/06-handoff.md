@@ -18,7 +18,7 @@ Para quien siga: leer antes `CLAUDE.md` (reglas) y `01-hallazgos-api-qlik.md` (l
 | Cobertura publicada | `python scripts/test_coverage.py --check --min 90` | **92,1 % medido = 92,1 % en README** |
 | Documentación espejo | `python scripts/docsync.py --check` | **2964/2964 páginas, 0 imágenes rotas** |
 | Cobertura de processors | `python scripts/processor_coverage.py` | 24 en catálogo, 157 casos, **20 con caso, 4 sin caso** |
-| MCP | `grep -c '"dfemu_' emulator/mcp.py` | **42 herramientas** |
+| MCP | `python -c "from emulator.mcp import REGISTRY; print(len(REGISTRY))"` | **77 herramientas** |
 
 Las cuatro sin caso son las que quedan de trabajo real: `map-fields`, `pivot`, `script`, `subflow`
 (el script lo imprime el comando con el motivo de cada una).

@@ -77,7 +77,7 @@ def test_pull_rejects_invalid_app_id(tmp_path):
 
 def test_cli_pull_writes_file(tmp_path, monkeypatch):
     b, _ = make_bridge(routes(), tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     cli.main(["pull", APP, "--out", str(tmp_path)])
     assert (tmp_path / "fundamentos.pull.json").exists()
     saved = json.loads((tmp_path / "fundamentos.pull.json").read_text(encoding="utf-8"))
@@ -86,7 +86,7 @@ def test_cli_pull_writes_file(tmp_path, monkeypatch):
 
 def test_cli_pull_suffixes_name_when_existing_content_differs(tmp_path, monkeypatch):
     b, _ = make_bridge(routes(), tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     (tmp_path / "fundamentos.pull.json").write_text('{"otro": 1}', encoding="utf-8")
     cli.main(["pull", APP, "--out", str(tmp_path)])
     assert json.loads((tmp_path / "fundamentos.pull.json").read_text(encoding="utf-8")) == {"otro": 1}
@@ -95,7 +95,7 @@ def test_cli_pull_suffixes_name_when_existing_content_differs(tmp_path, monkeypa
 
 def test_cli_pull_all_defaults_to_sandbox(tmp_path, monkeypatch):
     b, runner = make_bridge(routes(app_id="app1"), tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     cli.main(["pull", "--all", "--out", str(tmp_path)])
     assert [p.name for p in tmp_path.glob("*.pull.json")] == ["fundamentos.pull.json"]
     assert ("GET", "v1/dataflow-apps/r2") not in [(c[0], c[1]) for c in runner.calls]
@@ -103,7 +103,7 @@ def test_cli_pull_all_defaults_to_sandbox(tmp_path, monkeypatch):
 
 def test_cli_pull_without_target_is_argparse_error(tmp_path, monkeypatch):
     b, _ = make_bridge(routes(), tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     with pytest.raises(SystemExit) as e:
         cli.main(["pull", "--out", str(tmp_path)])
     assert e.value.code == 2
@@ -117,7 +117,7 @@ def test_cli_pull_all_continues_after_failure(tmp_path, monkeypatch, capsys):
     rt = routes(app_id="app1", items=items)
     rt[("GET", "v1/dataflow-apps/app2")] = (1, "", "boom")
     b, _ = make_bridge(rt, tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     with pytest.raises(SystemExit) as e:
         cli.main(["pull", "--all", "--out", str(tmp_path)])
     assert e.value.code == 1
@@ -129,7 +129,7 @@ def test_cli_pull_single_failure_exits_1_without_traceback(tmp_path, monkeypatch
     rt = routes()
     rt[("GET", f"v1/dataflow-apps/{APP}")] = (1, "", "boom")
     b, _ = make_bridge(rt, tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     with pytest.raises(SystemExit) as e:
         cli.main(["pull", APP, "--out", str(tmp_path)])
     assert e.value.code == 1
@@ -140,7 +140,7 @@ def test_empty_stdout_gives_clear_error(tmp_path, monkeypatch, capsys):
     rt = routes()
     rt[("GET", f"v1/dataflow-apps/{APP}")] = (0, "", "")
     b, _ = make_bridge(rt, tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     with pytest.raises(SystemExit) as e:
         cli.main(["pull", APP, "--out", str(tmp_path)])
     assert e.value.code == 1
@@ -154,7 +154,7 @@ def test_item_without_space_is_listed_and_skipped_by_all(tmp_path, monkeypatch):
     ]
     b, _ = make_bridge(routes(items=items), tmp_path)
     assert Remote(b).list_dataflows() == [FlowRef("personal", "app9", "")]
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     cli.main(["pull", "--all", "--out", str(tmp_path)])  # no rompe
     assert list(tmp_path.glob("*.pull.json")) == []
 
@@ -245,7 +245,7 @@ def test_accented_name_and_unicode_script_round_trip(tmp_path, monkeypatch):
     script = "// μ-cálculo\nLOAD DISTINCT * FROM x;"
     rt[("GET", f"v1/apps/{APP}/scripts/current")] = {"script": script, "versionMessage": ""}
     b, _ = make_bridge(rt, tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: b)
     cli.main(["pull", APP, "--out", str(tmp_path)])
     path = tmp_path / "Nandu_Ventas.pull.json"
     assert path.exists()
@@ -352,7 +352,7 @@ def test_clone_outside_sandbox_impossible(tmp_path):
 
 def _patch_bridge(monkeypatch, rt, tmp_path):
     runner = FakeRunner(rt)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: Bridge(
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: Bridge(
         runner=runner, apply=apply, audit_path=str(tmp_path / "audit.jsonl")))
     return runner
 

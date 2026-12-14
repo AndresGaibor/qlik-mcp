@@ -20,7 +20,7 @@ from emulator.bridge import BridgeError, DryRun, SafetyError  # noqa: E402
 @pytest.fixture
 def puente(monkeypatch):
     """`make_bridge` devuelve un objeto cualquiera: las funciones del modulo estan dobladas."""
-    monkeypatch.setattr(cli, "make_bridge", lambda apply=False: object())
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply=False: object())
 
 
 # ----- task ---------------------------------------------------------------------------------
@@ -183,7 +183,7 @@ def test_reload_con_un_nombre_que_no_es_flujo_ni_id(monkeypatch, puente, capsys)
         def find(self, name):
             raise BridgeError("no existe")
 
-    monkeypatch.setattr(cli, "Remote", SinFlujos)
+    monkeypatch.setattr(cli.common, "Remote", SinFlujos)
     assert cli.main(["reload", "no-es-un-id"]) == 1
     assert "ni id de app ni flujo" in capsys.readouterr().out
 
@@ -202,7 +202,7 @@ def test_script_get_imprime_el_script(monkeypatch, puente, capsys):
         def script_get(self, app):
             return "LOAD 1;"
 
-    monkeypatch.setattr(cli, "make_bridge", lambda apply=False: PuenteScript())
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply=False: PuenteScript())
     assert cli.main(["script", "get", "a" * 24]) == 0
     assert capsys.readouterr().out == "LOAD 1;"
 
@@ -215,7 +215,7 @@ def test_script_validate_avisa_de_los_errores(monkeypatch, puente, capsys, tmp_p
         def script_validate(self, texto):
             return []
 
-    monkeypatch.setattr(cli, "make_bridge", lambda apply=False: PuenteScript())
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply=False: PuenteScript())
     assert cli.main(["script", "validate", str(qvs)]) == 0
     assert "OK: el script valida" in capsys.readouterr().out
 
@@ -223,7 +223,7 @@ def test_script_validate_avisa_de_los_errores(monkeypatch, puente, capsys, tmp_p
         def script_validate(self, texto):
             return ["falta FROM"]
 
-    monkeypatch.setattr(cli, "make_bridge", lambda apply=False: PuenteConErrores())
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply=False: PuenteConErrores())
     with pytest.raises(SystemExit) as exc:
         cli.main(["script", "validate", str(qvs)])
     assert "falta FROM" in str(exc.value.code)
@@ -258,7 +258,7 @@ def test_doctor_delega_y_pasa_online(monkeypatch):
 
 # ----- calibrate, cleanup, run ----------------------------------------------------------------
 def test_calibrate_sale_con_1_si_el_validador_local_no_coincide(monkeypatch, puente):
-    monkeypatch.setattr(cli, "Remote", lambda bridge: type("R", (), {
+    monkeypatch.setattr(cli.common, "Remote", lambda bridge: type("R", (), {
         "validity_of": lambda self, g: type("V", (), {"validity": {"status": "VALID"}})()})())
     monkeypatch.setattr(calibrate, "run_battery", lambda d, val: [{"caso": "x", "local": "VALID", "servidor": "REJECTED"}])
     monkeypatch.setattr(calibrate, "disagreements", lambda rows: rows)
@@ -272,7 +272,7 @@ def test_calibrate_en_simulacion_sale_con_0(monkeypatch, puente):
     def dry(d, val):
         raise DryRun("PUT", "v1/dataflows/x", {})
 
-    monkeypatch.setattr(cli, "Remote", lambda bridge: object())
+    monkeypatch.setattr(cli.common, "Remote", lambda bridge: object())
     monkeypatch.setattr(calibrate, "run_battery", dry)
     with pytest.raises(SystemExit) as exc:
         cli.main(["calibrate", "--base", os.path.join("samples", "fundamentos.dfw")])
@@ -287,8 +287,8 @@ def test_cleanup_sin_objetos_lo_dice(monkeypatch, capsys):
         def list_emu(self):
             return [], [], []
 
-    monkeypatch.setattr(cli, "Remote", Remoto)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply=False: object())
+    monkeypatch.setattr(cli.common, "Remote", Remoto)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply=False: object())
     assert cli.main(["cleanup"]) == 0
     assert "nada que limpiar" in capsys.readouterr().out
 
@@ -313,8 +313,8 @@ def test_cleanup_simula_y_luego_borra(monkeypatch, capsys):
         def discard_automation(self, automation_id):
             borradas.append(automation_id)
 
-    monkeypatch.setattr(cli, "Remote", Remoto)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply=False: object())
+    monkeypatch.setattr(cli.common, "Remote", Remoto)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply=False: object())
     assert cli.main(["cleanup"]) == 0
     assert "[simulación] usa --apply para borrar" in capsys.readouterr().out
     assert borradas == []
@@ -338,8 +338,8 @@ def test_cleanup_perdona_la_entrada_obsoleta_del_indice(monkeypatch, capsys):
         def discard_files(self, files):
             return None
 
-    monkeypatch.setattr(cli, "Remote", Remoto)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply=False: object())
+    monkeypatch.setattr(cli.common, "Remote", Remoto)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply=False: object())
     assert cli.main(["cleanup", "--apply"]) == 0
     salida = capsys.readouterr().out
     assert "entrada obsoleta" in salida

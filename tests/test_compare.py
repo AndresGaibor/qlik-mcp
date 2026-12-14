@@ -96,7 +96,7 @@ def _patch(monkeypatch, tmp_path, remote_rows, csv_text):
     csv.write_text(csv_text, encoding="utf-8")
     routes = {("GET", f"v1/apps/{APP}/scripts/current"): {"script": SCRIPT, "versionMessage": ""}}
     runner_ = FakeRunner(routes)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: Bridge(
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: Bridge(
         runner=runner_, apply=apply, audit_path=str(tmp_path / "audit.jsonl")))
     monkeypatch.setattr(dfw, "validate", lambda d: [])
     monkeypatch.setattr(runner, "run", lambda d, data, out: [

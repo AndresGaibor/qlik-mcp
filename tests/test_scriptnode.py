@@ -96,7 +96,7 @@ def test_the_target_name_must_use_an_allowed_prefix(tmp_path):
 
 def test_cli_writes_the_generated_script(tmp_path, monkeypatch, capsys):
     r, runner = remote(graph(), tmp_path)
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: Bridge(runner=runner, apply=True, audit_path=str(tmp_path / "a.jsonl")))
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: Bridge(runner=runner, apply=True, audit_path=str(tmp_path / "a.jsonl")))
     sfile, out = tmp_path / "s.qvs", tmp_path / "gen.qvs"
     sfile.write_text(SCRIPT, encoding="utf-8")
     with pytest.raises(SystemExit) as e:

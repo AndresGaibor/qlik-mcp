@@ -27,11 +27,11 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/AndresGaibor/dataflow-local"
-Documentation = "https://github.com/AndresGaibor/dataflow-local/blob/main/docs/OPERACION.md"
-Changelog = "https://github.com/AndresGaibor/dataflow-local/blob/main/CHANGELOG.md"
-Issues = "https://github.com/AndresGaibor/dataflow-local/issues"
-Security = "https://github.com/AndresGaibor/dataflow-local/blob/main/SECURITY.md"
+Homepage = "https://github.com/AndresGaibor/qlik-mcp"
+Documentation = "https://github.com/AndresGaibor/qlik-mcp/blob/main/docs/OPERACION.md"
+Changelog = "https://github.com/AndresGaibor/qlik-mcp/blob/main/CHANGELOG.md"
+Issues = "https://github.com/AndresGaibor/qlik-mcp/issues"
+Security = "https://github.com/AndresGaibor/qlik-mcp/blob/main/SECURITY.md"
 
 [project.optional-dependencies]
 test = ["pytest>=9,<10", "pytest-cov>=7,<8"]
@@ -44,8 +44,9 @@ browser = ["playwright>=1.65,<2"]
 [project.scripts]
 dfemu = "emulator.cli:main"
 
-[tool.setuptools]
-packages = ["emulator"]
+[tool.setuptools.packages.find]
+include = ["emulator", "emulator.*"]
+namespaces = false
 
 [tool.setuptools.dynamic]
 version = {attr = "emulator._version.__version__"}

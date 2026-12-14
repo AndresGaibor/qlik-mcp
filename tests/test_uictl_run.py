@@ -34,6 +34,7 @@ def test_connect_traduce_etiquetas_a_ids_de_puerto(monkeypatch, js):
                         "handles": {"outgoing": [{"id": "h-out", "type": "DEFAULT"}]}},
                        {"label": "Destino", "id": "b" * 24,
                         "handles": {"incoming": [{"id": "h-in", "type": "DEFAULT"}]}}]}
+    # uictl consume `flowctl.resolve` del paquete (no el submodulo): el parche va al paquete
     monkeypatch.setattr(flowctl, "resolve", lambda flow: {"graph": grafo})
     salida = uictl.run(ns(action="connect", src="Origen", dst="Destino"))
     assert salida == "ok"

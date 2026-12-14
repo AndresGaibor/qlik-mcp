@@ -27,7 +27,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 INDEX = "https://help.qlik.com/sitemap.xml"
-UA = "dfemu-docsync/0.1 (+https://github.com/AndresGaibor/dataflow-local)"
+UA = "dfemu-docsync/0.1 (+https://github.com/AndresGaibor/qlik-mcp)"
 DEFAULT_FAMILY = "cloud-services_en-US"
 # carpetas de docs/ escritas a mano: --prune no las toca nunca
 PROTECTED = {"banco-de-pruebas", "superpowers"}

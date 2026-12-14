@@ -1,6 +1,92 @@
-# dataflow-local
+# qlik-mcp
 
-Banco de pruebas local para los Data Flows de Qlik Cloud: valida, emula y compara flujos (`.dfw`) y traduce su script de Qlik a SQL. Diseño en `docs/superpowers/specs/`, hallazgos de la API en `docs/banco-de-pruebas/`.
+Servidor MCP para que tu agente consulte Qlik Cloud, revise Data Flows, traduzca scripts a SQL y trabaje con apps y automatizaciones. También puedes emular flujos `.dfw` con DuckDB sin conectar un tenant. El paquete y el comando se llaman **`dfemu`**.
+
+## Conectar un agente
+
+Necesitas Git y Python 3.11 o superior. Desde una terminal:
+
+```bash
+git clone https://github.com/AndresGaibor/qlik-mcp.git
+cd qlik-mcp
+python -m venv .venv
+```
+
+En **PowerShell**:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m emulator mcp --list
+(Resolve-Path .\.venv\Scripts\python.exe).Path
+```
+
+En **Linux o macOS**:
+
+```bash
+.venv/bin/python -m pip install -e .
+.venv/bin/python -m emulator mcp --list
+echo "$PWD/.venv/bin/python"
+```
+
+El último comando muestra la **ruta absoluta** que debes usar en lugar de `C:/ruta/qlik-mcp/.venv/Scripts/python.exe`. En JSON y TOML usa `/` también en Windows. El cliente arranca el servidor por stdio; no hay que abrir puertos ni dejar una terminal abierta.
+
+### Claude Code, Claude Desktop, Cursor y Gemini CLI
+
+Añade `dfemu` a `mcpServers` sin sustituir otros servidores. Usa `.mcp.json` en el proyecto para Claude Code, `claude_desktop_config.json` para Claude Desktop, `.cursor/mcp.json` para Cursor o `~/.gemini/settings.json` para Gemini CLI.
+
+```json
+{
+  "mcpServers": {
+    "dfemu": {
+      "command": "C:/ruta/qlik-mcp/.venv/Scripts/python.exe",
+      "args": ["-m", "emulator", "mcp"],
+      "env": {
+        "DFEMU_MCP_ALLOW_WRITE": "0",
+        "DFEMU_MCP_ALLOW_EXECUTE": "0"
+      }
+    }
+  }
+}
+```
+
+### VS Code con GitHub Copilot
+
+En `.vscode/mcp.json` usa el mismo JSON, cambia `mcpServers` por `servers` y añade `"type": "stdio"` dentro de `dfemu`, junto a `command`.
+
+### Codex
+
+En `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.dfemu]
+command = "C:/ruta/qlik-mcp/.venv/Scripts/python.exe"
+args = ["-m", "emulator", "mcp"]
+
+[mcp_servers.dfemu.env]
+DFEMU_MCP_ALLOW_WRITE = "0"
+DFEMU_MCP_ALLOW_EXECUTE = "0"
+```
+
+### Primera conversación
+
+Reinicia el cliente y pídele, sin configurar credenciales:
+
+> Ejecuta `dfemu_guide` con `mode: overview` y `dfemu_doctor` con `online: false`. Resume las tareas disponibles y qué falta para conectar Qlik. No escribas ni ejecutes nada en el tenant.
+
+Si aparece el mapa de tareas, el servidor responde. Si no aparece `dfemu`, comprueba la ruta de Python y repite `mcp --list` con ese intérprete. Para conectar Qlik, activa el entorno (`.\.venv\Scripts\Activate.ps1` o `source .venv/bin/activate`), sigue [Primeros pasos](#primeros-pasos) y comprueba `dfemu doctor --online`. Usa la misma cuenta del sistema que ejecuta el cliente. **No pegues la API key en el chat ni en la configuración MCP.**
+
+Puedes guardar esta instrucción en las reglas de tu agente:
+
+> Lee `dfemu://skill/qlik-cloud-mcp` si tienes acceso a recursos MCP. Consulta `dfemu_guide` y busca antecedentes con `dfemu_knowledge_search`. Para tareas remotas, revisa `dfemu_inventory` antes de elegir objetos. Prefiere la API. Presenta el plan y pide autorización antes de modificar, recargar o borrar.
+
+Ejemplos con el tenant conectado:
+
+- «Lista los flujos visibles y dime cuáles puedo editar en el espacio de pruebas».
+- «Revisa las últimas ejecuciones de esta automatización y explica el primer fallo sin relanzarla».
+
+**Permisos:** los ejemplos bloquean escrituras y ejecuciones. El servidor las permite por defecto si omites esas variables. Para habilitar una categoría, cambia solo su valor a `"1"` y reinicia el cliente. Las ejecuciones requieren `confirm: true`. El borrado y el control de Chrome están desactivados por defecto. Trabaja con objetos `emu_*` del espacio de pruebas. Consulta [permisos y simulación](docs/OPERACION.md) y el [catálogo MCP](docs/MCP.md).
+
+Para **actualizar**, ejecuta `git pull --ff-only` y repite la instalación en el entorno. Para **desactivar**, elimina solo la entrada `dfemu` y su configuración de entorno, y reinicia el cliente.
 
 ## Primeros pasos
 
@@ -52,17 +138,6 @@ python -m emulator.cli task enable ID_TAREA --apply   # una tarea deshabilitada 
 Sin `--apply` solo simula. Detalles y trampas (tareas deshabilitadas, destinos de Google Drive) en el apartado 10 ter del documento de hallazgos.
 
 `python -m emulator.cli reload APP` recarga una app `emu_` (acepta el id o el nombre del flujo) y sigue el estado `QUEUED → RELOADING → SUCCEEDED/FAILED`, mostrando la linea util del log cuando falla. Igual que el resto, simula sin `--apply`.
-
-## Asistente (MCP)
-
-`dfemu mcp` es un servidor [MCP](https://modelcontextprotocol.io/) en stdio: un asistente lista flujos, lee el
-grafo, traduce scripts, mide un caso de la batería y crea automatizaciones sin adivinar comandos. El permiso
-lo aplica el servidor: leer siempre, escribir con `DFEMU_MCP_ALLOW_WRITE=0` para apagarlo, ejecutar con
-`confirm: true`, borrar bloqueado salvo `DFEMU_MCP_ALLOW_DESTRUCTIVE=1`. Toda escritura se limita a objetos
-`emu_*` y cada llamada queda en `.dfemu-mcp/audit.jsonl` (herramienta, riesgo y resultado; nunca los
-argumentos). Catálogo de herramientas y cómo registrarlo: [docs/MCP.md](docs/MCP.md); `dfemu mcp --list`. El repo incluye además la skill `.agents/skills/dfemu/SKILL.md` con el mapa de tareas, y
-`dfemu flow capture` para grabar los cuerpos que solo manda la interfaz (`pivot`, `datasources`, import/export).
-El servidor publica además recursos (documentación y hallazgos), prompts con recetas y notificaciones de progreso.
 
 ## Qué cubre y qué no
 

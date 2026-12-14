@@ -20,8 +20,8 @@ class _FakeStream:
 
 def test_utf8_stdout_reconfigures_both_streams(monkeypatch):
     out, err = _FakeStream(), _FakeStream()
-    monkeypatch.setattr(cli.sys, "stdout", out)
-    monkeypatch.setattr(cli.sys, "stderr", err)
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
     cli.utf8_stdout()
     assert out.calls == [{"encoding": "utf-8", "errors": "replace"}]
     assert err.calls == [{"encoding": "utf-8", "errors": "replace"}]
@@ -31,8 +31,8 @@ def test_utf8_stdout_tolerates_streams_without_reconfigure(monkeypatch):
     class Plain:
         pass
 
-    monkeypatch.setattr(cli.sys, "stdout", Plain())
-    monkeypatch.setattr(cli.sys, "stderr", Plain())
+    monkeypatch.setattr(sys, "stdout", Plain())
+    monkeypatch.setattr(sys, "stderr", Plain())
     cli.utf8_stdout()  # no lanza
 
 

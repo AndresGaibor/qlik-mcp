@@ -25,7 +25,7 @@ Cualquier otro cliente que lea JSON:
     "dfemu": {
       "command": "python",
       "args": ["-m", "emulator.cli", "mcp"],
-      "cwd": "C:/ruta/a/dataflow-local"
+      "cwd": "C:/ruta/a/qlik-mcp"
     }
   }
 }

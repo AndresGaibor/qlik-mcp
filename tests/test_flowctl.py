@@ -51,17 +51,17 @@ def test_la_etiqueta_exacta_manda_sobre_un_id_que_empieza_igual():
 
 
 def test_escritura_solo_en_emu_o_permitidos(monkeypatch):
-    monkeypatch.setattr(flowctl, "_allowed_names", lambda: {"ok"})
-    monkeypatch.setattr(flowctl, "call", lambda *a: {"attributes": {"name": "fundamentos", "spaceId": "x"}})
+    monkeypatch.setattr(flowctl.graph, "_allowed_names", lambda: {"ok"})
+    monkeypatch.setattr(flowctl.browser, "call", lambda *a: {"attributes": {"name": "fundamentos", "spaceId": "x"}})
     flowctl.check_writable({"name": "ok"})
     with pytest.raises(flowctl.FlowError):
         flowctl.check_writable({"name": "fundamentos", "context": {"dataAppId": "abc"}})
 
 
 def test_simulacion_no_escribe(monkeypatch, tmp_path):
-    monkeypatch.setattr(flowctl, "check_writable", lambda df: None)
-    monkeypatch.setattr(flowctl, "call", lambda *a: pytest.fail("no debe llamar al tenant"))
-    monkeypatch.setattr(flowctl, "ROOT", str(tmp_path))
+    monkeypatch.setattr(flowctl.graph, "check_writable", lambda df: None)
+    monkeypatch.setattr(flowctl.browser, "call", lambda *a: pytest.fail("no debe llamar al tenant"))
+    monkeypatch.setattr(flowctl.config, "ROOT", str(tmp_path))
     df = {"id": "d", "name": "n", "graph": _graph()}
     assert "simulacion" in flowctl.push(df, _graph(), apply=False)
 
@@ -111,19 +111,19 @@ def test_capture_start_instala_el_grabador(monkeypatch):
         visto["script"] = script
         return {"ok": True, "n": 0, "msg": "grabador activo"}
 
-    monkeypatch.setattr(flowctl, "run_js", fake_run_js)
+    monkeypatch.setattr(flowctl.browser, "run_js", fake_run_js)
     assert flowctl.capture("start") == "grabador activo"
     assert "XMLHttpRequest.prototype.send" in visto["script"] and "window.fetch" in visto["script"]
 
 
 def test_capture_start_sin_pestana_no_miente(monkeypatch):
-    monkeypatch.setattr(flowctl, "run_js", lambda s: {"ok": False, "msg": "no hay pestana de Qlik Cloud abierta"})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda s: {"ok": False, "msg": "no hay pestana de Qlik Cloud abierta"})
     assert flowctl.capture("start") == "error: no hay pestana de Qlik Cloud abierta"
 
 
 def test_capture_dump_guarda_el_json(monkeypatch, tmp_path):
     items = [{"url": "/api/v1/dataflows/x", "method": "PUT", "status": 200, "req": '{"graph":{}}', "res": "{}"}]
-    monkeypatch.setattr(flowctl, "run_js", lambda s: {"ok": True, "items": items})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda s: {"ok": True, "items": items})
     destino = tmp_path / "captura.json"
     salida = flowctl.capture("dump", out=str(destino))
     assert "1 peticiones guardadas" in salida and destino.exists()
@@ -132,7 +132,7 @@ def test_capture_dump_guarda_el_json(monkeypatch, tmp_path):
 
 
 def test_capture_dump_falla_si_la_sesion_no_lee(monkeypatch):
-    monkeypatch.setattr(flowctl, "run_js", lambda s: {"ok": False, "msg": "sin sesion"})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda s: {"ok": False, "msg": "sin sesion"})
     with pytest.raises(flowctl.FlowError):
         flowctl.capture("dump")
 
@@ -313,15 +313,15 @@ def test_run_js_si_playwright_no_responde(monkeypatch):
 
 
 def test_call_traduce_el_estado_y_el_cuerpo_de_la_pestana(monkeypatch):
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"status": 400, "body": "VALUE_MISSING_ON_REQUIRED_FIELD"})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"status": 400, "body": "VALUE_MISSING_ON_REQUIRED_FIELD"})
     with pytest.raises(flowctl.FlowError, match="400: VALUE_MISSING"):
         flowctl.call("PUT", "v1/dataflows/x")
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"status": 0, "body": "no hay pestana de Qlik"})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"status": 0, "body": "no hay pestana de Qlik"})
     with pytest.raises(flowctl.FlowError, match="no hay pestana"):
         flowctl.call("GET", "v1/items")
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"status": 204, "body": "  "})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"status": 204, "body": "  "})
     assert flowctl.call("DELETE", "v1/x") is None  # respuesta sin cuerpo
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"status": 200, "body": '{"graph": {}}'})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"status": 200, "body": '{"graph": {}}'})
     assert flowctl.call("GET", "v1/dataflows/x") == {"graph": {}}
 
 
@@ -339,7 +339,7 @@ def test_run_types_lista_el_catalogo_completo():
 
 
 def test_run_ls_deja_solo_los_flujos(monkeypatch):
-    monkeypatch.setattr(flowctl, "call", lambda *a: {"data": [
+    monkeypatch.setattr(flowctl.browser, "call", lambda *a: {"data": [
         {"resourceId": "1" * 24, "name": "emu_uno", "resourceSubType": "dataflow-prep"},
         {"resourceId": "2" * 24, "name": "otra_app", "resourceSubType": "app"}]})
     salida = flowctl.run(SimpleNamespace(action="ls"))
@@ -351,14 +351,14 @@ def _df():
 
 
 def test_run_restore_acepta_la_copia_y_el_volcado(monkeypatch, tmp_path):
-    monkeypatch.setattr(flowctl, "resolve", lambda ref: _df())
+    monkeypatch.setattr(flowctl.tenant, "resolve", lambda ref: _df())
     subido = {}
 
     def falso_push(df, g, apply):
         subido["g"] = g
         return "subido"
 
-    monkeypatch.setattr(flowctl, "push", falso_push)
+    monkeypatch.setattr(flowctl.tenant, "push", falso_push)
     copia = tmp_path / "copia.json"
     copia.write_text(json.dumps({"app": "a", "d": _df()}), encoding="utf-8")
     assert flowctl.run(SimpleNamespace(action="restore", flow="emu_demo", file=str(copia), apply=False)) == "subido"
@@ -370,22 +370,22 @@ def test_run_restore_acepta_la_copia_y_el_volcado(monkeypatch, tmp_path):
 
 
 def test_run_backup_copia_a_disco_sin_llamar_al_tenant(monkeypatch, tmp_path):
-    monkeypatch.setattr(flowctl, "resolve", lambda ref: {**_df(), "name": "emu_demo/flujo raro"})
-    monkeypatch.setattr(flowctl, "BACKUPS", str(tmp_path / "backups"))
-    monkeypatch.setattr(flowctl, "call", lambda *a: pytest.fail("backup no llama al tenant"))
+    monkeypatch.setattr(flowctl.tenant, "resolve", lambda ref: {**_df(), "name": "emu_demo/flujo raro"})
+    monkeypatch.setattr(flowctl.config, "BACKUPS", str(tmp_path / "backups"))
+    monkeypatch.setattr(flowctl.browser, "call", lambda *a: pytest.fail("backup no llama al tenant"))
     ruta = flowctl.run(SimpleNamespace(action="backup", flow="emu_demo"))
     assert os.path.isfile(ruta) and "emu_demo_flujo_raro" in os.path.basename(ruta)
 
 
 def test_run_add_acepta_el_nombre_de_la_paleta_y_valida_el_feed(monkeypatch):
-    monkeypatch.setattr(flowctl, "resolve", lambda ref: _df())
+    monkeypatch.setattr(flowctl.tenant, "resolve", lambda ref: _df())
     capturado = {}
 
     def falso_push(df, g, apply):
         capturado["g"] = g
         return "ok"
 
-    monkeypatch.setattr(flowctl, "push", falso_push)
+    monkeypatch.setattr(flowctl.tenant, "push", falso_push)
     a = SimpleNamespace(action="add", flow="emu_demo", type="Filtro", after="src", label="F", cfg="",
                         feed=[], apply=False)
     flowctl.run(a)
@@ -398,8 +398,8 @@ def test_run_add_acepta_el_nombre_de_la_paleta_y_valida_el_feed(monkeypatch):
 # ----- el comando tal como lo llama un agente ------------------------------------------------
 
 def test_main_imprime_el_grafo_y_sale_con_0(monkeypatch, capsys):
-    monkeypatch.setattr(flowctl, "resolve", lambda ref: _df())
-    monkeypatch.setattr(flowctl, "render", lambda df, full=False: "src -> dst")
+    monkeypatch.setattr(flowctl.tenant, "resolve", lambda ref: _df())
+    monkeypatch.setattr(flowctl.graph, "render", lambda df, full=False: "src -> dst")
     assert flowctl.main(["show", "emu_demo"]) == 0
     assert "src -> dst" in capsys.readouterr().out
 
@@ -413,7 +413,7 @@ def test_main_un_error_del_flujo_sale_con_el_mensaje(monkeypatch, capsys):
     def falla(ref):
         raise flowctl.FlowError(f"flujo '{ref}': 0 coincidencias; use el id")
 
-    monkeypatch.setattr(flowctl, "resolve", falla)
+    monkeypatch.setattr(flowctl.tenant, "resolve", falla)
     with pytest.raises(SystemExit) as e:
         flowctl.main(["show", "no_existe"])
     assert "0 coincidencias" in str(e.value)

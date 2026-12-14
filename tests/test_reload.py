@@ -96,7 +96,7 @@ def _args(**kw):
 
 def test_cli_dry_run_only_simulates(monkeypatch, capsys):
     r = runner(["QUEUED"])
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: Bridge(runner=r, apply=apply))
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: Bridge(runner=r, apply=apply))
     assert cli.main(["reload", APP]) == 0
     assert "simulación" in capsys.readouterr().out
 
@@ -105,21 +105,21 @@ def test_cli_resolves_a_flow_name(monkeypatch, capsys):
     r = runner(["SUCCEEDED"])
     r.routes[("GET", "v1/items")] = {"data": [{"resourceType": "app", "resourceSubType": "dataflow-prep",
                                                "spaceId": SANDBOX_SPACE_ID, "name": "emu_e2e", "resourceAttributes": {"id": APP}}]}
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: Bridge(runner=r, apply=apply))
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: Bridge(runner=r, apply=apply))
     assert cli.main(["reload", "emu_e2e", "--apply", "--interval", "0"]) == 0
     assert "SUCCEEDED" in capsys.readouterr().out
 
 
 def test_cli_fails_when_the_reload_fails(monkeypatch, capsys):
     r = runner(["FAILED"], log="The following error(s) occurred:\nboom\n")
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: Bridge(runner=r, apply=apply))
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: Bridge(runner=r, apply=apply))
     assert cli.main(["reload", APP, "--apply", "--interval", "0"]) == 1
     assert "boom" in capsys.readouterr().out
 
 
 def test_cli_rejects_something_that_is_neither_id_nor_flow(monkeypatch, capsys):
     r = FakeRunner({("GET", "v1/items"): {"data": []}})  # sin la app: ni id ni nombre
-    monkeypatch.setattr(cli, "make_bridge", lambda apply: Bridge(runner=r, apply=apply))
+    monkeypatch.setattr(cli.common, "make_bridge", lambda apply: Bridge(runner=r, apply=apply))
     assert cli.main(["reload", "no/existe", "--apply"]) == 1
     assert "ni id de app ni flujo" in capsys.readouterr().out
 

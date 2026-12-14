@@ -84,7 +84,7 @@ def test_resolve_por_id_de_app_pregunta_por_su_dataflow(monkeypatch):
             return {"dataflowId": "f" * 24}
         return {"graph": {}}
 
-    monkeypatch.setattr(flowctl, "call", falso)
+    monkeypatch.setattr(flowctl.browser, "call", falso)
     assert flowctl.resolve("a" * 24) == {"graph": {}}
     assert visto == [("GET", f"v1/dataflow-apps/{'a' * 24}"), ("GET", f"v1/dataflows/{'f' * 24}")]
 
@@ -93,7 +93,7 @@ def test_resolve_con_un_id_de_app_que_no_existe_lo_dice(monkeypatch):
     def falso(metodo, ruta, *a, **k):
         raise flowctl.FlowError("404")
 
-    monkeypatch.setattr(flowctl, "call", falso)
+    monkeypatch.setattr(flowctl.browser, "call", falso)
     with pytest.raises(flowctl.FlowError, match="no existe una app"):
         flowctl.resolve("a" * 24)
 
@@ -108,19 +108,19 @@ def test_resolve_por_id_de_dataflow_cae_al_dataflow_directo(monkeypatch):
             raise flowctl.FlowError("404")
         return {"id": "directo"}
 
-    monkeypatch.setattr(flowctl, "call", falso)
+    monkeypatch.setattr(flowctl.browser, "call", falso)
     assert flowctl.resolve(ref) == {"id": "directo"}
 
 
 def test_resolve_por_nombre_exige_una_coincidencia(monkeypatch):
-    monkeypatch.setattr(flowctl, "call", lambda metodo, ruta, *a, **k: {"data": []})
+    monkeypatch.setattr(flowctl.browser, "call", lambda metodo, ruta, *a, **k: {"data": []})
     with pytest.raises(flowctl.FlowError, match="0 coincidencias"):
         flowctl.resolve("emu_no_existe")
 
 
 def test_resolve_por_nombre_ambiguo_no_adivina(monkeypatch):
     fila = {"name": "emu_x", "resourceSubType": "dataflow-prep", "resourceId": "a" * 24}
-    monkeypatch.setattr(flowctl, "call", lambda metodo, ruta, *a, **k: {"data": [fila, fila]})
+    monkeypatch.setattr(flowctl.browser, "call", lambda metodo, ruta, *a, **k: {"data": [fila, fila]})
     with pytest.raises(flowctl.FlowError, match="2 coincidencias"):
         flowctl.resolve("emu_x")
 
@@ -137,14 +137,14 @@ def test_resolve_por_nombre_sigue_con_el_id(monkeypatch):
             return {"dataflowId": "f" * 24}
         return {"graph": {"nodes": []}}
 
-    monkeypatch.setattr(flowctl, "call", falso)
+    monkeypatch.setattr(flowctl.browser, "call", falso)
     assert flowctl.resolve("emu_x") == {"graph": {"nodes": []}}
     assert visto[0].startswith("v1/items")
 
 
 # ----- politica de escritura ------------------------------------------------------------------
 def test_allowed_names_lee_allow_flows_y_perdona_que_falte(monkeypatch, tmp_path):
-    monkeypatch.setattr(flowctl, "ROOT", str(tmp_path))
+    monkeypatch.setattr(flowctl.config, "ROOT", str(tmp_path))
     assert flowctl._allowed_names() == set()
     (tmp_path / "dfemu.local.json").write_text(json.dumps({"allow_flows": ["mi_flujo"]}), encoding="utf-8")
     assert flowctl._allowed_names() == {"mi_flujo"}
@@ -154,18 +154,18 @@ def test_allowed_names_lee_allow_flows_y_perdona_que_falte(monkeypatch, tmp_path
 
 # ----- push -----------------------------------------------------------------------------------
 def test_push_sin_apply_solo_simula(monkeypatch, tmp_path):
-    monkeypatch.setattr(flowctl, "ROOT", str(tmp_path))
-    monkeypatch.setattr(flowctl, "check_writable", lambda df: None)
+    monkeypatch.setattr(flowctl.config, "ROOT", str(tmp_path))
+    monkeypatch.setattr(flowctl.graph, "check_writable", lambda df: None)
     salida = flowctl.push(dump(), grafo(), apply=False)
     assert "use --apply" in salida
     assert (tmp_path / "out" / "audit.jsonl").exists()  # la simulacion tambien se audita
 
 
 def test_push_reintenta_mientras_el_servidor_diga_stale(monkeypatch, tmp_path):
-    monkeypatch.setattr(flowctl, "ROOT", str(tmp_path))
-    monkeypatch.setattr(flowctl, "check_writable", lambda df: None)
-    monkeypatch.setattr(flowctl, "BACKUPS", str(tmp_path / "out" / "backups"))
-    monkeypatch.setattr(flowctl, "render", lambda df, full=False: "grafo pintado")
+    monkeypatch.setattr(flowctl.config, "ROOT", str(tmp_path))
+    monkeypatch.setattr(flowctl.graph, "check_writable", lambda df: None)
+    monkeypatch.setattr(flowctl.config, "BACKUPS", str(tmp_path / "out" / "backups"))
+    monkeypatch.setattr(flowctl.graph, "render", lambda df, full=False: "grafo pintado")
     puestas = []
 
     def falso(metodo, ruta, cuerpo=None, *a, **k):
@@ -175,7 +175,7 @@ def test_push_reintenta_mientras_el_servidor_diga_stale(monkeypatch, tmp_path):
                 {"code": "POTENTIAL_STALE_EXPRESSION"}]}}
         return dump()
 
-    monkeypatch.setattr(flowctl, "call", falso)
+    monkeypatch.setattr(flowctl.browser, "call", falso)
     salida = flowctl.push(dump(), grafo(), apply=True)
     assert len(puestas) == 2
     assert "validity" not in puestas[0]  # el cuerpo que se sube no lleva la validez del anterior
@@ -294,31 +294,31 @@ def test_capture_cdp_resume_lo_que_dejo_el_grabador(monkeypatch, tmp_path):
 
 
 def test_capture_despacha_sus_acciones(monkeypatch):
-    monkeypatch.setattr(flowctl, "capture_adopt", lambda path: f"adopt {path}")
-    monkeypatch.setattr(flowctl, "capture_cdp", lambda s, out: f"cdp {s} {out}")
+    monkeypatch.setattr(flowctl.recording, "capture_adopt", lambda path: f"adopt {path}")
+    monkeypatch.setattr(flowctl.recording, "capture_cdp", lambda s, out: f"cdp {s} {out}")
     assert flowctl.capture("adopt", out="x.jsonl") == "adopt x.jsonl"
     assert flowctl.capture("cdp", only="5", out="y.jsonl") == "cdp 5 y.jsonl"
-    monkeypatch.setattr(flowctl, "capture_summary", lambda items, only: f"resumen {len(items)}")
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"ok": True, "items": [1, 2]})
+    monkeypatch.setattr(flowctl.recording, "capture_summary", lambda items, only: f"resumen {len(items)}")
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"ok": True, "items": [1, 2]})
     assert flowctl.capture("dump") == "resumen 2"
 
 
 def test_capture_start_informa_lo_que_diga_el_navegador(monkeypatch):
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"ok": True, "msg": "grabador instalado"})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"ok": True, "msg": "grabador instalado"})
     assert flowctl.capture("start") == "grabador instalado"
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"ok": False, "msg": "sin sesion"})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"ok": False, "msg": "sin sesion"})
     assert flowctl.capture("start") == "error: sin sesion"
 
 
 def test_capture_dump_falla_si_el_navegador_no_responde(monkeypatch):
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"ok": False, "msg": ""})
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"ok": False, "msg": ""})
     with pytest.raises(flowctl.FlowError, match="no se pudo leer la captura"):
         flowctl.capture("dump")
 
 
 def test_capture_dump_guarda_el_json_completo(monkeypatch, tmp_path):
-    monkeypatch.setattr(flowctl, "run_js", lambda js: {"ok": True, "items": [{"method": "PUT"}]})
-    monkeypatch.setattr(flowctl, "capture_summary", lambda items, only: "resumen")
+    monkeypatch.setattr(flowctl.browser, "run_js", lambda js: {"ok": True, "items": [{"method": "PUT"}]})
+    monkeypatch.setattr(flowctl.recording, "capture_summary", lambda items, only: "resumen")
     destino = tmp_path / "captura.json"
     texto = flowctl.capture("dump", out=str(destino))
     assert "1 peticiones guardadas" in texto

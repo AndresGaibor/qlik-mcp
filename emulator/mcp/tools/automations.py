@@ -1,8 +1,56 @@
+"""Automatizaciones de Qlik Cloud: crear, actualizar, ejecutar y leer runs."""
+from __future__ import annotations
+
+import json
 import re
+import sys
+import time
+from typing import Any
+
+from ... import diagnose, jsonio, policy, redact
+from ...bridge import BridgeError
+from ..core import Failed, RUN_FAILED, RUN_TERMINAL, USER_ACTION, _error_de_run, _lineas_diagnostico
+from .base import ToolsBase
+
+
 def _sin_ip(texto: str) -> str:
     """El nombre de la conexión de Impala suele llevar la IP del servidor: no se muestra."""
     return re.sub(r"\d{1,3}(?:\.\d{1,3}){3}", "<ip>", texto)
 
+
+class AutomationTools(ToolsBase):
+    """Automatizaciones de Qlik Cloud: crear, actualizar, ejecutar y leer runs."""
+
+    def automation_create(self, name: str, description: str = "", space: str = "",
+                          workspace: dict[str, Any] | None = None, workspace_file: str = "") -> str:
+        from ... import automate
+
+        if workspace_file:
+            if workspace is not None:
+                raise Failed("pasa `workspace` o `workspace_file`, no ambos")
+            workspace = jsonio.read_object(workspace_file)
+        space_id = self.remote(False).space_id(space)
+        self._check_write(name, space_id, "el nombre de la automatizacion")
+        a = automate.new(self.bridge(True), name, workspace, description, space_id)
+        return f"automatizacion creada: {a.get('name')} ({a.get('id')})"
+
+    def automation_set_enabled(self, automation: str, enabled: bool = True) -> str:
+        from ... import automate
+
+        a = (automate.enable if enabled else automate.disable)(self.bridge(True), automation)
+        return f"{a.get('name')}: {'habilitada' if enabled else 'deshabilitada'}"
+
+    def automation_template(self, template: str, name: str, params: dict[str, Any],
+                            space: str = "", script_template: str = "") -> str:
+        from ... import automate, automate_templates
+
+        if not all(isinstance(v, str) for v in params.values()):
+            raise Failed("`params`: todos los valores deben ser texto")
+        steps = automate_templates.plantilla(template, params, script_template)
+        space_id = self.remote(False).space_id(space)
+        self._check_write(name, space_id, "el nombre de la automatizacion")
+        a = automate.new(self.bridge(True), name, automate_templates.build_workspace(steps), "", space_id)
+        return f"automatizacion creada: {a.get('name')} ({a.get('id')}) desde la plantilla {template}"
 
     def pipeline_create(self, flow: str, tables: Any = "", mode: str = "append", database: str = "default",
                         connection: str = "", name: str = "", run: bool = False, dry_run: bool = False) -> str:
@@ -45,3 +93,183 @@ def _sin_ip(texto: str) -> str:
         if run:
             salida += "\n" + self.automation_run(str(a.get("id")))
         return salida
+
+    def automation_set_params(self, automation: str, params: dict[str, Any]) -> str:
+        from ... import automate_templates
+
+        if not all(isinstance(v, str) for v in params.values()):
+            raise Failed("`params`: todos los valores deben ser texto")
+        a = automate_templates.set_params(self.bridge(True), automation, params)
+        return f"{a.get('name')}: parametros fijados ({', '.join(sorted(params)) or 'ninguno'})"
+
+    def automation_run(self, automation: str, context: str = "api", wait: bool = True,
+                       timeout: float = 300) -> str:
+        from ... import automate
+
+        b = self.bridge(True)
+        r = automate.run(b, automation, context)
+        rid = r.get("id")
+        if not wait or not rid:
+            return f"ejecucion lanzada: {rid} ({r.get('status')})"
+        deadline = time.monotonic() + float(timeout)
+        seen: list[str] = []
+        while True:
+            runs = automate.runs(b, automation) or []
+            cur = next((x for x in runs if x.get("id") == rid), runs[0] if runs else {})
+            status = str(cur.get("status") or "").lower().replace("_", " ")
+            if not seen or seen[-1] != status:
+                seen.append(status)
+                self._progress(f"{automation}: {status}")
+            if status in RUN_TERMINAL or time.monotonic() >= deadline:
+                break
+            time.sleep(2)
+        resumen = f"ejecucion {rid}: {' / '.join(seen) or 'sin estado'}"
+        if status in RUN_FAILED:
+            return resumen + "\n" + self._run_fallido(b, automation, rid)
+        return resumen + self._recargas_fallidas(b, automation, rid)
+
+    def _recargas_fallidas(self, b: Any, automation: str, rid: str) -> str:
+        """Do Reload no falla la automatizacion si la recarga termina FAILED: se avisa leyendo el debug."""
+        from ... import automate
+
+        try:
+            log = str(automate.run_debug(b, automation, rid).get("log") or "")
+        except BridgeError:
+            return ""
+        fallidas: list[str] = []
+        for linea in log.splitlines():
+            try:
+                paso = json.loads(linea)
+            except ValueError:
+                continue
+            salida = paso.get("out") if isinstance(paso, dict) else None
+            if isinstance(salida, dict) and str(salida.get("status")).upper() in ("FAILED", "ABORTED"):
+                fallidas.append(f"{paso.get('block')}: recarga {salida.get('status')} de la app {salida.get('appId')}")
+        if not fallidas:
+            return ""
+        return ("\nAVISO: el run termino `finished` pero una recarga fallo ("
+                + "; ".join(redact.texto(f) for f in fallidas)
+                + "). Lee el log con dfemu_app_reload en esa app y corrige antes de fiarte del resultado.")
+
+    def _run_fallido(self, b: Any, automation: str, rid: str) -> str:
+        """Error del run, primeras líneas del log de debug y diagnóstico (todo redactado)."""
+        from ... import automate
+
+        errores = [f"error del run: {_error_de_run(e)}"
+                   for e in automate.run_get(b, automation, rid).get("error") or []]
+        lineas = list(errores) or ["error del run: ninguno en la respuesta"]
+        redactadas: list[str] = []
+        try:
+            debug = automate.run_debug(b, automation, rid)
+        except BridgeError as e:
+            lineas.append(f"debug: no disponible ({redact.texto(e)})")
+        else:
+            if debug:
+                redactadas = [redact.texto(linea, limite=500) for linea in str(debug["log"]).splitlines()]
+                lineas.append("debug (primeras 15 lineas):")
+                lineas.extend(redactadas[:15])
+            else:
+                lineas.append("debug: sin log (la API responde 404 para este run)")
+        diagnosticos = diagnose.diagnose("\n".join([*errores, *redactadas]))
+        if any(d.necesita_usuario for d in diagnosticos):
+            pregunta = next(d.pregunta for d in diagnosticos if d.necesita_usuario)
+            lineas.insert(0, f"{USER_ACTION}: {pregunta}")
+        lineas.extend(f"diagnostico: {d.causa}. arreglo: {d.arreglo}" for d in diagnosticos)
+        return "\n".join(lineas)
+
+    def automation_runs(self, automation: str) -> str:
+        from ... import automate
+
+        rows = automate.runs(self.bridge(False), automation)
+        if not rows:
+            return "sin ejecuciones"
+        return "\n".join(f"- {r.get('id')} {r.get('status')} {r.get('startedAt', '')}" for r in rows)
+
+    def battery_run(self, case: str) -> str:
+        sys.path.insert(0, str(self.root / "scripts"))
+        try:
+            import processor_battery as pb
+        except ImportError as e:  # pragma: no cover - depende del arbol
+            raise Failed(f"no se pudo importar la bateria: {e}") from e
+        if case not in pb.CASES:
+            raise Failed(f"caso desconocido `{case}`")
+        b = pb.bridge.Bridge(apply=True)
+        r = pb.Remote(b)
+        status, detail = pb.run_case(case, b, r, pb.base_entity(r), str(self.root / "data" / "practica"),
+                                     str(self.root / "out" / "battery"))
+        return f"{case}: {status} {detail}".strip()
+
+    def app_reload(self, app: str, timeout: float = 180, wait: bool = True) -> str:
+        from ... import reload
+
+        ref = self._app(app)
+        self._check_write(ref.name, ref.space_id, "la app a recargar")
+        r = reload.run(self.bridge(True), ref.app_id, wait_for=wait, timeout=float(timeout))
+        texto = f"{ref.name}: " + reload.summary(r)
+        if r.get("status") != "FAILED":
+            return texto
+        # el log del motor trae la causa (conexion, archivo, sintaxis): se diagnostica como un error de herramienta
+        diagnosticos = diagnose.diagnose(redact.texto(r.get("log") or "", limite=4000))
+        acciones = [f"{USER_ACTION}: {d.pregunta}" for d in diagnosticos if d.necesita_usuario]
+        return "\n".join([*acciones, texto, *_lineas_diagnostico(diagnosticos)])
+
+    def automation_show(self, automation: str) -> str:
+        from ... import automate
+
+        return json.dumps(automate.show(self.bridge(False), automation), ensure_ascii=False, indent=1)
+
+    def automation_update(self, automation: str, name: str = "", description: str = "",
+                          workspace: dict[str, Any] | None = None, workspace_file: str = "") -> str:
+        from ... import automate
+
+        if workspace_file:
+            if workspace is not None:
+                raise Failed("pasa `workspace` o `workspace_file`, no ambos")
+            workspace = jsonio.read_object(workspace_file)
+        info = automate.show(self.bridge(False), automation)
+        espacio = str(info.get("spaceId") or "")
+        self._check_write(str(info.get("name") or ""), espacio, "la automatizacion a modificar")
+        fields: dict[str, Any] = {k: v for k, v in (("name", name), ("description", description)) if v}
+        if workspace is not None:
+            fields["workspace"] = workspace
+        if not fields:
+            raise Failed("nada que cambiar: pasa `name`, `description` o `workspace`")
+        if "name" in fields:
+            self._check_write(str(fields["name"]), espacio, "el nombre nuevo")
+        a = automate.set(self.bridge(True), automation, **fields)
+        return f"{a.get('name')} ({a.get('id')}): {', '.join(sorted(fields))} actualizado"
+
+    def automation_copy(self, automation: str, name: str) -> str:
+        from ... import automate
+
+        espacio = str(automate.show(self.bridge(False), automation).get("spaceId") or "")
+        self._check_write(name, espacio, "el nombre de la copia")
+        a = automate.copy(self.bridge(True), automation, name, espacio)
+        return f"copia creada: {a.get('name')} ({a.get('id')})"
+
+    def automation_stop(self, automation: str, run_id: str) -> str:
+        from ... import automate
+
+        r = automate.stop(self.bridge(True), automation, run_id)
+        return f"{run_id}: {r.get('status', 'parada solicitada')}"
+
+    def automation_list(self, query: str = "") -> str:
+        from ... import automate
+
+        pol = policy.load()
+        lineas = []
+        for a in automate.ls(self.bridge(False)):
+            nombre = str(a.get("name", ""))
+            if query and query.lower() not in nombre.lower():
+                continue
+            marca = " [escribible]" if pol.writable(nombre, a.get("spaceId")) else ""
+            lineas.append(f"- {nombre} ({a.get('id')}) {a.get('state', '')}{marca}")
+        return "\n".join(lineas) or "sin automatizaciones"
+
+    def automation_delete(self, automation: str) -> str:
+        from ... import automate
+
+        info = automate.show(self.bridge(False), automation)
+        self._check_write(str(info.get("name") or ""), str(info.get("spaceId") or ""), "la automatizacion a borrar")
+        automate.rm(self.bridge(True), automation)
+        return f"automatizacion borrada: {info.get('name')} ({automation})"

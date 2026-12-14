@@ -69,7 +69,7 @@ def test_start_and_delete(tmp_path):
 
 def run_cli(tmp_path, monkeypatch, capsys, argv, apply=True, extra=None):
     b, runner = bridge(tmp_path, apply=apply, extra=extra)
-    monkeypatch.setattr(cli, "make_bridge", lambda ap: b)
+    monkeypatch.setattr(cli.common, "make_bridge", lambda ap: b)
     with pytest.raises(SystemExit) as e:
         cli.main(argv)
     return e.value.code, capsys.readouterr().out, runner

@@ -119,7 +119,7 @@ def test_run_debug_propaga_los_fallos_que_no_son_404():
 
 
 def test_cli_automate_ls_prints_names(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "make_bridge", lambda ap: Bridge(runner=FakeRunner(emu_routes())))
+    monkeypatch.setattr(cli.common, "make_bridge", lambda ap: Bridge(runner=FakeRunner(emu_routes())))
     cli.main(["automate", "ls"])
     out = capsys.readouterr().out
     assert "emu_demo" in out and A in out
@@ -127,7 +127,7 @@ def test_cli_automate_ls_prints_names(monkeypatch, capsys):
 
 def test_cli_automate_rm_requires_apply(monkeypatch, capsys):
     r = FakeRunner(emu_routes({("DELETE", f"{BASE}/{A}"): {}}))
-    monkeypatch.setattr(cli, "make_bridge", lambda ap: Bridge(runner=r, apply=False))
+    monkeypatch.setattr(cli.common, "make_bridge", lambda ap: Bridge(runner=r, apply=False))
     cli.main(["automate", "rm", A])
     assert "simulación" in capsys.readouterr().out
     assert ("DELETE", f"{BASE}/{A}", None) not in r.calls
@@ -135,6 +135,6 @@ def test_cli_automate_rm_requires_apply(monkeypatch, capsys):
 
 def test_cli_automate_run_applies(monkeypatch, capsys):
     r = FakeRunner(emu_routes({("POST", f"{BASE}/{A}/runs"): {"id": "run-9"}}))
-    monkeypatch.setattr(cli, "make_bridge", lambda ap: Bridge(runner=r, apply=True))
+    monkeypatch.setattr(cli.common, "make_bridge", lambda ap: Bridge(runner=r, apply=True))
     cli.main(["automate", "run", A, "--apply"])
     assert "run-9" in capsys.readouterr().out
