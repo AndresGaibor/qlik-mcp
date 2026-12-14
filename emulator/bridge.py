@@ -301,7 +301,10 @@ class Bridge:
 
     def _stores_only_writable(self, app_id: str) -> bool:
         """Una tarea solo arranca si todo STORE del script escribe en un archivo permitido (no pisa salidas reales)."""
-        script = str((self._raw("GET", f"v1/apps/{app_id}/scripts/current") or {}).get("script", ""))
+        return self._check_stores(self.script_get(app_id))
+
+    @staticmethod
+    def _check_stores(script: str) -> bool:
         prefijos = "|".join(re.escape(p) for p in policy.load().prefixes)
         words = [mm.start() for mm in re.finditer(r"(?i)\bSTORE\b", script)]
         good = [mm.start() for mm in re.finditer(
@@ -310,6 +313,12 @@ class Bridge:
             raise SafetyError("el script tiene un STORE que no escribe en un archivo permitido por la política; "
                               "la tarea no se ejecuta")
         return True
+
+    def check_reload_app(self, app_id: str) -> None:
+        """Comprueba SQL y STORE sobre la misma versión del script antes de encadenar recargas."""
+        script = self.script_get(app_id)
+        policy.check_sql(script)
+        self._check_stores(script)
 
     def _audit(self, method: str, path: str, applied: bool) -> None:
         os.makedirs(os.path.dirname(self._audit_path) or ".", exist_ok=True)

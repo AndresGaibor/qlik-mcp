@@ -1,6 +1,7 @@
 """Apps de Qlik script y tareas de recarga."""
 from __future__ import annotations
 
+import re
 from itertools import pairwise
 
 from ... import policy
@@ -47,6 +48,46 @@ def _sustituir(texto: str, reemplazos: object) -> str:
         cursor = fin
     partes.append(texto[cursor:])
     return "".join(partes)
+
+
+_AGREGACIONES = {"sum": "Sum", "count": "Count", "min": "Min", "max": "Max", "avg": "Avg"}
+_CONTROL_O_DOLAR = re.compile(r"[\x00-\x1f\x7f$]")
+_CORCHETES = re.compile(r"[\[\]]")
+
+
+def _texto_limpio(valor: object, rol: str) -> str:
+    """Nombre o literal sin control, sin `$` y sin espacios en los bordes: Qlik expande `$(...)` dentro del script."""
+    if not isinstance(valor, str) or not valor or valor != valor.strip():
+        raise Failed(f"{rol}: debe ser texto no vacio y sin espacios en los bordes")
+    if _CONTROL_O_DOLAR.search(valor):
+        raise Failed(f"{rol}: contiene `$` o caracteres de control; no se genera")
+    return valor
+
+
+def _nombre(valor: object, rol: str) -> str:
+    """Nombre de campo o tabla para citar entre corchetes: ademas sin `[` ni `]`, que no tienen escape fiable."""
+    nombre = _texto_limpio(valor, rol)
+    if _CORCHETES.search(nombre):
+        raise Failed(f"{rol} `{nombre}`: contiene `[` o `]`; no se genera")
+    return nombre
+
+
+def _lista_nombres(valores: object, rol: str) -> list[str]:
+    if not isinstance(valores, list) or not valores:
+        raise Failed(f"{rol}: lista no vacia de nombres")
+    return [_nombre(v, rol) for v in valores]
+
+
+def _agregacion(valor: object) -> str:
+    funcion = _AGREGACIONES.get(valor.casefold()) if isinstance(valor, str) else None
+    if funcion is None:
+        raise Failed(f"aggregation debe ser una de {', '.join(_AGREGACIONES.values())}")
+    return funcion
+
+
+def _literal(texto: str) -> str:
+    """Literal de texto Qlik entre comillas simples; la comilla interior se dobla."""
+    return "'" + texto.replace("'", "''") + "'"
 
 
 class AppTools(ToolsBase):
@@ -183,3 +224,28 @@ class AppTools(ToolsBase):
     def app_eval(self, app: str, expression: str) -> str:
         ref = self._app(app)
         return str(self.bridge(False).cli_read(["app", "eval", "--app", ref.app_id, expression, "--json"]))
+
+    def script_pivot(self, source: str, dimensions: list[str], field: str, value: str, columns: list[str],
+                     aggregation: str = "Sum") -> str:
+        """Script Qlik que pivota `value` por `field` en las columnas `columns`, sin nodo Pivot.
+
+        Genera `LOAD dimensiones, Agregacion(If([field] = 'col', [value])) AS [col] ... RESIDENT [source]
+        GROUP BY dimensiones;`. Solo produce texto: no lee ni escribe el tenant.
+        """
+        fuente = _nombre(source, "source")
+        dims = _lista_nombres(dimensions, "dimensions")
+        campo = _nombre(field, "field")
+        medida = _nombre(value, "value")
+        cols = _lista_nombres(columns, "columns")
+        funcion = _agregacion(aggregation)
+        salida = {d.casefold() for d in dims}
+        for rol, nombre in (("field", campo), ("value", medida)):
+            if nombre.casefold() in salida:
+                raise Failed(f"{rol} `{nombre}` no puede ser ademas dimension")
+        salida.update(c.casefold() for c in cols)
+        if len(salida) != len(dims) + len(cols):
+            raise Failed("nombre de salida repetido (se compara sin distinguir mayúsculas)")
+        lineas = [f"    [{d}]" for d in dims]
+        lineas += [f"    {funcion}(If([{campo}] = {_literal(c)}, [{medida}])) AS [{c}]" for c in cols]
+        agrupa = ", ".join(f"[{d}]" for d in dims)
+        return "LOAD\n" + ",\n".join(lineas) + f"\nRESIDENT [{fuente}]\nGROUP BY {agrupa};\n"

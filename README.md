@@ -139,11 +139,35 @@ Sin `--apply` solo simula. Detalles y trampas (tareas deshabilitadas, destinos d
 
 `python -m emulator.cli reload APP` recarga una app `emu_` (acepta el id o el nombre del flujo) y sigue el estado `QUEUED → RELOADING → SUCCEEDED/FAILED`, mostrando la linea util del log cuando falla. Igual que el resto, simula sin `--apply`.
 
-## Qué cubre y qué no
+## Alcance y límites del control por API
 
-`dfemu coverage` mide, sobre los `.dfw` de `samples/`, qué processors se usan y qué flujos puede ejecutar el emulador. Con `--stub` las fuentes de base de datos (BigQuery, PostgreSQL...) se sirven con 20 filas enteras de relleno para ver si el resto del flujo ejecuta; como el `.dfw` desidentificado no trae tipos, un error de tipos se marca `no concluyente` y no como fallo. Los límites conocidos están en el apartado 12 del documento de hallazgos: variantes de processors que el servidor no deja descubrir, `pivot` (no se puede crear por API), el nodo `script` (solo se traduce) y la comparación de orden en joins.
+El MCP funciona sin Chrome, CDP ni una pestaña abierta. Mantén `DFEMU_MCP_ALLOW_UI=0`.
+**No hay un porcentaje global de control de Qlik**: la cobertura de pruebas de Python no mide las
+funciones del producto. Estos son los límites conocidos y las alternativas disponibles.
 
-**Coste:** cada ejecución en el tenant cuesta. No hace falta repetir la batería contra Qlik Cloud para usar el emulador: lo verificado está en el apartado 9 quater, y las pruebas locales (`python -m pytest`) no tocan la red. Si se añade un caso nuevo, se mide solo ese, con pocas filas.
+| Área | Qué puede hacer el agente | Qué queda fuera |
+|---|---|---|
+| Data Flow | Construir, clonar, editar, validar y recargar flujos. Buscar plantillas con `dfemu_flow_list` y aplicar cambios al clon con `dfemu_flow_clone`. | Crear de cero los esquemas de Pivot y del nodo Script. No se encontró una plantilla Pivot en el espacio de pruebas. `map-fields` requiere `LOOKUP`; clonar un subflow no equivale a editar su receta interna. |
+| Automate | Crear desde un workspace, una plantilla o una secuencia de recargas. Parametrizar, ejecutar y consultar el resultado. | No se han verificado todos los bloques y conectores. No crea conexiones ni credenciales. Una automatización puede terminar aunque falle una recarga interna. |
+| Qlik Script | Leer, copiar, sustituir texto, validar, recargar y consultar resultados en el motor de Qlik. Generar un pivote con columnas conocidas mediante `dfemu_script_pivot`. | El pivote generado es código, no un nodo visual. Validar sintaxis no comprueba los datos. El traductor local a DuckDB no reproduce todo el motor ni ejecuta nodos Script. |
+
+### Qué se ha medido
+
+La [batería de procesadores](scripts/processor_coverage.py) contiene casos para **20 de 24 tipos
+(83,3 %)**. Cuenta tipos con al menos un caso, no variantes ni ejecuciones exitosas. Faltan casos
+para `pivot`, `script`, `map-fields` y `subflow`. Reproduce el inventario con
+`python scripts/processor_coverage.py`. `dfemu coverage` mide otra cosa: qué ejemplos `.dfw` ejecuta
+el emulador local. Con `--stub` sustituye fuentes externas por datos sintéticos sin tipos reales.
+
+**Prueba en Qlik Cloud:** una automatización creada por API y copiada desde su workspace recargó dos
+apps con un pivote generado por script. Se comprobaron las sumas de ambas apps en el motor, no solo el
+estado de Automate. El caso usa `Sum` y dos columnas de texto explícitas.
+
+- [Recetas por API y plantillas](docs/MCP.md#reutilizar-plantillas-solo-por-api)
+- [Mediciones del tenant](docs/banco-de-pruebas/01-hallazgos-api-qlik.md) y [escenarios de extremo a extremo](docs/banco-de-pruebas/08-automate.md)
+- [Cobertura del traductor](docs/banco-de-pruebas/05-cobertura-script.md) y [límites del editor frente a la API](docs/banco-de-pruebas/07-limitaciones-ui.md)
+
+Las recargas en el tenant tienen coste. Las pruebas locales no necesitan una cuenta de Qlik.
 
 ## Desarrollo
 

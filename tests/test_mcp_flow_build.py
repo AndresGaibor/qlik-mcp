@@ -125,6 +125,24 @@ def test_plantilla_no_permite_reasignar_ids_ni_duplicar_nodos(tmp_path, configs)
     assert not remote.pushed and remote.discarded == [NEW_APP]
 
 
+@pytest.mark.parametrize("previous", ["VALID", "INVALID", None])
+def test_plantilla_sin_cambios_necesita_validez_previa(tmp_path, previous):
+    remote = TemplateRemote()
+    dump = remote.pull(NEW_APP)
+    dump["dataflow"]["validity"] = {"status": previous}
+    remote.pull = lambda _: dump
+    remote.push_graph = lambda *_: PushResult({"status": "UNCHANGED"}, "")
+    tools = mcp.Tools(root=tmp_path, remote_factory=lambda _: remote)
+    configs = {"Pivotar": {"aggregation": "ONLY"}}
+    if previous == "VALID":
+        assert "UNCHANGED" in tools.flow_clone("emu_e2e_calidad", "emu_nuevo", configs=configs)
+        assert not remote.discarded
+    else:
+        with pytest.raises(mcp.Failed, match="UNCHANGED"):
+            tools.flow_clone("emu_e2e_calidad", "emu_nuevo", configs=configs)
+        assert remote.discarded == [NEW_APP]
+
+
 def test_plantilla_invalida_descarta_solo_la_copia(tmp_path):
     remote = TemplateRemote()
     remote.push_graph = lambda *_: PushResult({"status": "INVALID"}, "")

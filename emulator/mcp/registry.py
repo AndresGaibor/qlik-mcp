@@ -27,6 +27,12 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
         {"flow": _S, "format": {"type": "string", "enum": ["summary", "graph"], "default": "summary"}},
         ["flow"]), "flow_get"),
     "dfemu_processors": ("read", "Catalogo de processors y que casos tienen medidos.", _schema({}), "processors"),
+    "dfemu_script_pivot": ("local", "Genera un LOAD RESIDENT para pivotar columnas explícitas sin crear un nodo Pivot.",
+                           _schema({"source": _S, "dimensions": {"type": "array", "items": _S, "minItems": 1},
+                                    "field": _S, "value": _S, "columns": {"type": "array", "items": _S, "minItems": 1},
+                                    "aggregation": {"type": "string", "default": "Sum",
+                                                    "description": "Sum, Count, Min, Max o Avg."}},
+                                   ["source", "dimensions", "field", "value", "columns"]), "script_pivot"),
     "dfemu_script_translate": ("read", "Traduce un script de Qlik a SQL de DuckDB.", _schema(
         {"qvs": _S, "path": _S}), "script_translate"),
     "dfemu_docs_search": ("read", "Busca texto en la documentacion descargada de help.qlik.com.", _schema(
@@ -37,6 +43,8 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
     "dfemu_automation_create": ("write", "Crea una automatizacion emu_.", _schema(
         {"name": _S, "description": _S, "space": _S, "workspace": {"type": "object"}, "workspace_file": _S,
          "base": {"type": "string", "description": "Automatización plantilla en lugar de workspace."},
+         "reload_apps": {"type": "array", "items": _S, "minItems": 1, "uniqueItems": True,
+                         "description": "Secuencia de apps o flujos permitidos, por nombre o id. No inicia la ejecución."},
          "params": {"type": "object", "additionalProperties": _S,
                     "description": "Parámetros de texto de la plantilla, sin el prefijo p_."}},
         ["name"]), "automation_create"),
@@ -74,7 +82,7 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
     "dfemu_flow_clone": ("write", "Clona un flujo base en un flujo nuevo (escribible por la política).", _schema(
         {"base": _S, "name": _S, "space": _S, "configs": {"type": "object", "minProperties": 1,
          "additionalProperties": {"type": "object", "minProperties": 1},
-         "description": "Configuración parcial por etiqueta o id de processor del clon. Solo conserva clones VALID."}},
+         "description": "Configuración parcial por etiqueta o id de processor del clon. Exige VALID o UNCHANGED sobre VALID."}},
         ["base", "name"]), "flow_clone"),
     "dfemu_flow_add_node": ("write",
                             ("Inserta un processor tras un nodo y sube el grafo (acepta el tipo o el nombre de la paleta). "

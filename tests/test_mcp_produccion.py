@@ -325,6 +325,30 @@ def test_automation_run_espera_y_resume_los_estados(monkeypatch):
     assert visto == ["emu_auto: running", "emu_auto: completed"]
 
 
+def test_automation_run_no_confunde_otra_ejecucion_con_la_actual(monkeypatch):
+    from emulator import automate
+
+    monkeypatch.setattr(automate, "run", lambda *_: {"id": "actual", "status": "QUEUED"})
+    estados = iter([[{"id": "anterior", "status": "FINISHED"}], [{"id": "actual", "status": "FAILED"}]])
+    monkeypatch.setattr(automate, "runs", lambda *_: next(estados))
+    monkeypatch.setattr(automate, "run_get", lambda *_: {})
+    monkeypatch.setattr(automate, "run_debug", lambda *_: {})
+    monkeypatch.setattr(mcp.time, "sleep", lambda _: None)
+    t, _, _ = tools()
+    salida = t.automation_run("emu_auto", timeout=5)
+    assert "failed" in salida and "finished" not in salida
+
+
+def test_automation_run_timeout_no_informa_exito_ajeno(monkeypatch):
+    from emulator import automate
+
+    monkeypatch.setattr(automate, "run", lambda *_: {"id": "actual", "status": "QUEUED"})
+    monkeypatch.setattr(automate, "runs", lambda *_: [{"id": "otro", "status": "FINISHED"}])
+    t, _, _ = tools()
+    with pytest.raises(mcp.Failed, match=r"timeout.*actual"):
+        t.automation_run("emu_auto", timeout=0)
+
+
 def _run_con_estado(monkeypatch, estado: str, debug) -> str:
     from emulator import automate
 

@@ -8,8 +8,8 @@ import time
 from typing import Any
 
 from ... import diagnose, jsonio, policy, redact
-from ...bridge import BridgeError
-from ..core import Failed, RUN_FAILED, RUN_TERMINAL, USER_ACTION, _error_de_run, _lineas_diagnostico
+from ...bridge import BridgeError, SafetyError
+from ..core import Denied, Failed, RUN_FAILED, RUN_TERMINAL, USER_ACTION, _error_de_run, _lineas_diagnostico
 from .base import ToolsBase
 
 
@@ -23,12 +23,29 @@ class AutomationTools(ToolsBase):
 
     def automation_create(self, name: str, description: str = "", space: str = "",
                           workspace: dict[str, Any] | None = None, workspace_file: str = "",
-                          base: str = "", params: dict[str, Any] | None = None) -> str:
-        """Crea una automatizacion vacia, desde un `workspace`, o desde el de `base` con sus `p_` cambiados.
+                          base: str = "", params: dict[str, Any] | None = None,
+                          reload_apps: list[str] | None = None) -> str:
+        """Crea una automatizacion vacia, desde un `workspace`, desde el de `base` con sus `p_` cambiados,
+        o como secuencia de recargas de `reload_apps` (app por id o nombre, en orden).
 
         `base` es el id de una automatizacion existente: solo se lee, nunca se modifica.
+        `reload_apps` solo crea la automatizacion: no la ejecuta.
         """
-        from ... import automate
+        from ... import automate, automate_templates
+
+        if reload_apps is not None:
+            if workspace is not None or workspace_file or base or params is not None:
+                raise Failed("`reload_apps` no se combina con `workspace`, `workspace_file`, `base` ni `params`")
+            if not isinstance(reload_apps, list) or not reload_apps or not all(
+                    isinstance(a, str) and a.strip() for a in reload_apps):
+                raise Failed("`reload_apps` debe ser una lista no vacía de textos (ids o nombres de app)")
+            space_id = self.remote(False).space_id(space)
+            self._check_write(name, space_id, "el nombre de la automatizacion")
+            apps = self._apps_recargables(reload_apps)
+            pasos = automate_templates.recargas([str(app.app_id) for app in apps])
+            a = automate.new(self.bridge(True), name, automate_templates.build_workspace(pasos), description, space_id)
+            nombres = ", ".join(str(app.name) for app in apps)
+            return f"automatizacion creada: {a.get('name')} ({a.get('id')}) con {len(apps)} recargas en orden: {nombres}"
 
         if workspace_file:
             if workspace is not None:
@@ -45,6 +62,24 @@ class AutomationTools(ToolsBase):
         a = automate.new(self.bridge(True), name, workspace, description, space_id)
         origen = f" desde {base} (parametros: {', '.join(sorted(params or {})) or 'ninguno'})" if base else ""
         return f"automatizacion creada: {a.get('name')} ({a.get('id')}){origen}"
+
+    def _apps_recargables(self, refs: list[str]) -> list[Any]:
+        """Apps de `refs` (id o nombre), en su orden, listas para recargar desde una automatización.
+
+        Todas se resuelven y se comprueban antes de crear nada: la política de escritura, que no se repitan
+        y que su script cumpla las guardas de `Bridge` (SQL y STORE a archivos permitidos).
+        """
+        apps = [self._app(ref) for ref in refs]
+        for app in apps:
+            self._check_write(str(app.name), str(app.space_id), "la app a recargar")
+        if len({app.app_id for app in apps}) != len(apps):
+            raise Failed("`reload_apps` repite apps")
+        for app in apps:
+            try:
+                self.bridge(False).check_reload_app(str(app.app_id))
+            except SafetyError as e:
+                raise Denied(str(e)) from e
+        return apps
 
     def _workspace_de_base(self, base: str, params: dict[str, Any]) -> dict[str, Any]:
         """Copia del workspace de `base` con sus `p_` cambiados; los valores pasan por la misma validación que `set_params`.
@@ -139,14 +174,19 @@ class AutomationTools(ToolsBase):
         seen: list[str] = []
         while True:
             runs = automate.runs(b, automation) or []
-            cur = next((x for x in runs if x.get("id") == rid), runs[0] if runs else {})
-            status = str(cur.get("status") or "").lower().replace("_", " ")
-            if not seen or seen[-1] != status:
-                seen.append(status)
-                self._progress(f"{automation}: {status}")
-            if status in RUN_TERMINAL or time.monotonic() >= deadline:
-                break
-            time.sleep(2)
+            cur = next((x for x in runs if x.get("id") == rid), None)
+            if cur:
+                status = str(cur.get("status") or "").lower().replace("_", " ")
+                if not seen or seen[-1] != status:
+                    seen.append(status)
+                    self._progress(f"{automation}: {status}")
+                if status in RUN_TERMINAL:
+                    break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Failed(f"timeout esperando la ejecucion {rid}: {seen[-1] if seen else 'sin estado'}; "
+                             "consulta dfemu_automation_runs antes de volver a lanzarla")
+            time.sleep(min(2, remaining))
         resumen = f"ejecucion {rid}: {' / '.join(seen) or 'sin estado'}"
         if status in RUN_FAILED:
             return resumen + "\n" + self._run_fallido(b, automation, rid)

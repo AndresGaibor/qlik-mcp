@@ -248,13 +248,15 @@ class FlowTools(ToolsBase):
             for node, patch in changes.values():
                 flowctl.merge(node["component"].setdefault("properties", {}).setdefault("configuration", {}), patch)
             validity = remoto.push_graph(c, graph).validity
-            if validity.get("status") != "VALID":
+            status = validity.get("status")
+            previous = (dump["dataflow"].get("validity") or {}).get("status")
+            if status != "VALID" and not (status == "UNCHANGED" and previous == "VALID"):
                 codes = [v.get("code") for v in validity.get("nodesConstraintViolations") or []]
-                raise Failed(f"plantilla: {validity.get('status')} {codes}")
+                raise Failed(f"plantilla: {status} {codes}")
         except Exception:
             remoto.discard(c.app_id)
             raise
-        return f"{name}: {c.app_id} VALID (clon de {ref.name})\ncopia previa: {backup}"
+        return f"{name}: {c.app_id} {status} (clon de {ref.name})\ncopia previa: {backup}"
 
     def flow_backup(self, flow: str) -> str:
         ref, dump, _graph = self._graph_of(flow)

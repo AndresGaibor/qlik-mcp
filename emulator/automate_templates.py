@@ -83,8 +83,8 @@ def stop() -> Bloque:
     return _bloque("StopBlock", "stop", "Stop")
 
 
-def output(ref: str) -> Bloque:
-    return _bloque("ShowBlock", "output", "Output",
+def output(ref: str, nombre: str = "output") -> Bloque:
+    return _bloque("ShowBlock", nombre, "Output",
                    inputs=[{"id": "input", "type": "string", "value": ref}],
                    settings=[{"id": "display_mode", "type": "select", "value": "add"}])
 
@@ -111,9 +111,9 @@ def get_load_script(app_ref: str) -> Bloque:
                    settings=_ajustes_conector())
 
 
-def do_reload(app_ref: str, wait: bool = True) -> Bloque:
+def do_reload(app_ref: str, wait: bool = True, nombre: str = "DoReload") -> Bloque:
     modo = None if wait else MODO_CONTINUAR
-    return _bloque("SnippetBlock", "DoReload", "Qlik Cloud Services - Do Reload",
+    return _bloque("SnippetBlock", nombre, "Qlik Cloud Services - Do Reload",
                    snippet_guid=SNIPPET_DO_RELOAD, datasourcetype_guid=CONECTOR,
                    inputs=[{"id": ENTRADA_RELOAD_APP, "type": "string", "value": app_ref},
                            {"id": ENTRADA_RELOAD_MODO, "type": "select", "value": modo},
@@ -327,6 +327,17 @@ def dataflow_to_impala(params: dict[str, str]) -> list[Bloque]:
     return [*_variables_p({"dataflow_app": params["dataflow_app"]}), *pasos[:-3],
             do_reload("{ $.p_dataflow_app }", wait=True).copy() | {"name": "DoReloadDataflow"},
             *pasos[-3:]]
+
+
+def recargas(app_ids: list[str]) -> list[Bloque]:
+    """Ids fijos: set_params no puede redirigir una recarga a una app sin comprobar."""
+    if not app_ids:
+        raise ValueError("faltan apps a recargar")
+    pasos: list[Bloque] = []
+    for n, app_id in enumerate(app_ids, 1):
+        pasos += [do_reload(_valida_valor("app", app_id), wait=True, nombre=f"DoReload_{n}"),
+                  output(f"{{ $.DoReload_{n} }}", nombre=f"output_{n}")]
+    return pasos
 
 
 PLANTILLAS = ("script_reload", "dataflow_reload", "dataflow_retarget", "impala_writer", "dataflow_to_impala")

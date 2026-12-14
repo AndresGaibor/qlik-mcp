@@ -44,7 +44,8 @@ apps ni arrancan automatizaciones. Revisa los destinos heredados antes de ejecut
   si alguno no se pudo leer. Busca la etiqueta exacta con `dfemu_flow_get`. Usa `dfemu_flow_clone` con
   `{"base":"emu_base","name":"emu_copia","configs":{"Pivotar":{"aggregation":"SUM"}}}`.
   `configs` mezcla los ajustes de cada processor en el grafo del clon; conserva fuentes y referencias
-  propias de la copia, hace backup y descarta la copia si el resultado no es `VALID`. No crea esquemas.
+  propias de la copia, hace backup y solo conserva la copia si devuelve `VALID` o si devuelve
+  `UNCHANGED` y ya era `VALID` antes de aplicar los cambios. No crea esquemas.
   El ejemplo necesita una plantilla Pivot existente; no se ha verificado con un Pivot real.
   Para modificar el código de un nodo Script usa `dfemu_flow_from_script_template`.
 - **Automate:** en `dfemu_automation_create`, usa `base` con el id de una automatización permitida por
@@ -56,9 +57,40 @@ apps ni arrancan automatizaciones. Revisa los destinos heredados antes de ejecut
   Cada literal debe aparecer una sola vez y no solaparse con otro. La validación de sintaxis no
   comprueba que los archivos existan.
 
+### Pivot sin un nodo visual
+
+Llama a `dfemu_script_pivot` con estos argumentos:
+
+```json
+{
+  "source": "Ventas",
+  "dimensions": ["Ciudad"],
+  "field": "Mes",
+  "value": "Importe",
+  "columns": ["Enero", "Febrero"],
+  "aggregation": "Sum"
+}
+```
+
+Devuelve un fragmento `LOAD ... RESIDENT ... GROUP BY` para colocar **después** de cargar `Ventas`.
+Cada valor de `columns` da nombre a una columna. No descubre valores dinámicamente. Admite `Sum`,
+`Count`, `Min`, `Max` y `Avg`. El generador no modifica el tenant. Valida el script completo con
+`dfemu_script_validate` y comprueba los resultados después de recargar.
+
+### Secuencia de recargas
+
+En `dfemu_automation_create` usa `{"name":"emu_diaria","reload_apps":["emu_ventas","emu_resumen"]}`.
+Es una alternativa a `base`, `params`, `workspace` y `workspace_file`. Antes de crear la cadena se
+comprueban los permisos, SQL y `STORE` de cada app. Los ids quedan fijos: no se redirigen con `set_params`.
+La comprobación corresponde al script de ese momento; si lo cambias, revisa los destinos antes de ejecutar.
+Los bloques esperan la recarga anterior;
+la creación no ejecuta la cadena. Revisa los destinos y lanza `dfemu_automation_run` con `confirm: true`.
+El seguimiento usa el id de esa ejecución, no el último resultado de otra. Si vence el plazo, consulta
+`dfemu_automation_runs` antes de reintentar: dejar de esperar no cancela la ejecución.
+
 ## Herramientas
 
-Setenta y siete, agrupadas por área (la tabla la genera `dfemu mcp --markdown` desde el registro).
+La tabla se genera con `dfemu mcp --markdown` desde el registro. `dfemu mcp --list` muestra el catálogo local.
 La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guide` y `dfemu_inventory`.
 
 <!-- herramientas:inicio -->
@@ -128,6 +160,7 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_processor_definition` | read | Definición del servidor para un processor: configuración inicial y puertos. |
 | `dfemu_processors` | read | Catalogo de processors y que casos tienen medidos. |
 | `dfemu_script_get` | read | Script de Qlik actual de una app emu_. |
+| `dfemu_script_pivot` | local | Genera un LOAD RESIDENT para pivotar columnas explícitas sin crear un nodo Pivot. |
 | `dfemu_script_set` | write | Sube un script de Qlik a una app emu_. Valida antes de escribir: si el servidor da errores no sube nada, salvo `force=true`. |
 | `dfemu_script_translate` | read | Traduce un script de Qlik a SQL de DuckDB. |
 | `dfemu_script_validate` | read | Pide al servidor que valide un script (no escribe). |

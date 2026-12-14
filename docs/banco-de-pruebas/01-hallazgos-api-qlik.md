@@ -157,10 +157,23 @@ Medición el 2026-11-23 sobre los 18 scripts distintos de `out/corpus*/`: 3 se t
 
 ## 9 quater. Processors: emulador frente al tenant
 
+**Alternativa a Pivot y cadena de recargas por API (2026-12-14).** Se generó un `LOAD RESIDENT`
+con `Sum(If(...))` y `GROUP BY Ciudad` para tres filas `INLINE` de Quito: Enero 2 y 3, Febrero 7.
+`dfemu_app_create` copió el script sustituyendo el 3 por 9. Se creó una secuencia `reload_apps`
+con dos bloques Do Reload, se copió su workspace con `base` y se ejecutó la copia: `not started`,
+`running`, `finished`. `dfemu_app_eval` confirmó Enero 5 y Febrero 7 en la original, Enero 11
+y Febrero 7 en la copia. Se eliminaron las dos apps y las dos automatizaciones temporales.
+Esto verifica la suma con categorías de texto explícitas, no el nodo Pivot ni otras agregaciones.
+
 **Plantillas por API (2026-12-14).** `dfemu_flow_list` con `processor: pivot` en el espacio de
 pruebas, sin interfaz y con escrituras deshabilitadas: cero flujos coincidentes y ningún grafo
 reportado como ilegible. No se pudo comprobar la adaptación de un Pivot real. No es un inventario
 de otros espacios ni una prueba de que la clonación de Pivot sea imposible.
+
+En un flujo de pruebas con `filter`, `dfemu_flow_clone` devolvió `UNCHANGED` al conservar el
+operador lógico de un clon previamente `VALID`. En otro clon, cambiar el valor de comparación
+devolvió `VALID` y un `GET` posterior confirmó el nuevo valor. Se borraron ambas copias sin
+recargarlas. La prueba no ejecutó las salidas heredadas del flujo base.
 
 Verificado el 2026-11-23 con `scripts/processor_battery.py`: **129 casos**: 115 individuales y 3 cadenas más (`clientes` → un processor → destino; los joins usan un `fork` con una rama filtrada) y 11 cadenas de 3 o 4 pasos (ver más abajo), ejecutados en el emulador y, con el mismo grafo, en el tenant (clon `emu_v_*` del flujo base, script generado por Qlik, app `emu_oracle_*`), comparando huellas. Los casos están en `scripts/processor_battery_cases.json`. **Resultado final: los 129 coinciden** (111 el 2026-11-23 y 15 variantes descubiertas con la interfaz el 2026-11-24; en estas, `ROUND`/`CEIL`/`FLOOR` con precisión > 0 diferían solo en los decimales fijos y se corrigieron) (contenido, y orden y formato de las 8 primeras filas, salvo lo indicado en "Orden y formato"). La primera pasada (15 casos) dio diferencias en todos; las 11 cadenas coincidieron a la primera una vez corregidos los processors sueltos.
 
