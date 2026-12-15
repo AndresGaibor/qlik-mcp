@@ -143,7 +143,10 @@ def _script(fuente: Source, limite: int) -> str:
         ruta = fuente["lib"]
         if "]" in ruta or "\n" in ruta:
             raise ValueError("ruta lib:// no válida")
-        carga = f"LOAD *, RecNo() AS __rowno FROM [{ruta}] ({load_format(ruta)})"
+        cabecera = ""
+        fuente_script = (
+            f"[dfemu_src]: LOAD *, RecNo() AS __rowno FROM [{ruta}] ({load_format(ruta)});"
+        )
     else:
         sql = fuente.get("sql", "")
         conexion = fuente.get("connection", "")
@@ -152,11 +155,15 @@ def _script(fuente: Source, limite: int) -> str:
         if ";" in sql or "'" in conexion or "\n" in conexion:
             raise ValueError("consulta o conexión no válidas para el script de exportación")
         cabecera = f"LIB CONNECT TO '{conexion}';\n"
-        carga = f"LOAD *, RecNo() AS __rowno; SQL {sql}"
+        fuente_script = (
+            f"[dfemu_raw]: SQL {sql};\n"
+            "[dfemu_src]: LOAD *, RowNo() AS __rowno RESIDENT dfemu_raw;\n"
+            "DROP TABLE dfemu_raw;"
+        )
     return (
         "// dfemu:export v1\n"
         f"{cabecera}"
-        f"[dfemu_src]: {carga};\n"
+        f"{fuente_script}\n"
         f"[dfemu_export]: LOAD *, Ceil(__rowno / {PAGE_ROWS}) AS __page RESIDENT dfemu_src "
         f"WHERE __rowno <= {limite};\n"
         "DROP TABLE dfemu_src;\n"
@@ -185,21 +192,61 @@ def _texto(celda: object) -> str:
 
 
 def _leer_paginas(bridge: Bridge, app: str, campos: list[str], total: int) -> dict[int, list[str]]:
-    """Lee las filas de la tabla exportada por páginas de `PAGE_ROWS`, indexadas por `__rowno`."""
+    """Lee páginas de la app auxiliar; reduce columnas si QIX trunca una matriz ancha."""
     registros: dict[int, list[str]] = {}
-    for pagina in range(1, math.ceil(total / PAGE_ROWS) + 1):
+    tamano_bloque = len(campos)
+
+    def consultar(pagina: int, columnas: list[str]) -> list[Any]:
         salida = bridge.cli_read(
-            ["app", "eval", "--app", app, *[f"Only([{c}])" for c in campos],
+            ["app", "eval", "--app", app, *[f"Only([{c}])" for c in columnas],
              "by", "__rowno", "where", "__page", "is", str(pagina), "--rows", str(PAGE_ROWS), "--json"]
         )
-        for fila in _matriz(salida):
-            if not isinstance(fila, list) or len(fila) != len(campos) + 1:
+        return _matriz(salida)
+
+    def incorporar(matriz: list[Any], inicio: int, columnas: list[str], destino: dict[int, list[str]]) -> None:
+        for fila in matriz:
+            if not isinstance(fila, list) or len(fila) != len(columnas) + 1:
                 raise BridgeError("fila de eval con columnas inesperadas")
             try:
                 numero = int(_texto(fila[0]))
             except ValueError as e:
                 raise BridgeError("número de fila no reconocido") from e
-            registros[numero] = [_texto(c) for c in fila[1:]]
+            registro = destino.setdefault(numero, [""] * len(campos))
+            for indice, celda in enumerate(fila[1:], start=inicio):
+                registro[indice] = _texto(celda)
+
+    for pagina in range(1, math.ceil(total / PAGE_ROWS) + 1):
+        esperado = min(PAGE_ROWS, total - (pagina - 1) * PAGE_ROWS)
+        pagina_registros: dict[int, list[str]] = {}
+        if tamano_bloque == len(campos):
+            matriz = consultar(pagina, campos)
+            if len(matriz) == esperado:
+                incorporar(matriz, 0, campos, pagina_registros)
+            if len(pagina_registros) == esperado:
+                registros.update(pagina_registros)
+                continue
+            pagina_registros.clear()
+            tamano_bloque = max(1, (len(campos) + 1) // 2)
+
+        while True:
+            if tamano_bloque >= len(campos):
+                raise BridgeError(f"página {pagina} incompleta incluso leyendo un campo")
+            pagina_registros.clear()
+            completa = True
+            for inicio in range(0, len(campos), tamano_bloque):
+                columnas = campos[inicio:inicio + tamano_bloque]
+                matriz = consultar(pagina, columnas)
+                if len(matriz) != esperado:
+                    completa = False
+                    break
+                incorporar(matriz, inicio, columnas, pagina_registros)
+            if completa and len(pagina_registros) == esperado:
+                break
+            if tamano_bloque == 1:
+                raise BridgeError(f"página {pagina} incompleta al exportar {esperado} filas")
+            tamano_bloque = max(1, (tamano_bloque + 1) // 2)
+        registros.update(pagina_registros)
+
     if len(registros) != total:
         raise BridgeError(f"se leyeron {len(registros)} filas de {total}")
     return registros

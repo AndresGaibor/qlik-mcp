@@ -1,5 +1,10 @@
 # Handoff: control de Qlik Cloud desde dfemu
 
+> **Actualización 2026-12-15.** Campaña de migración SAS Studio → Qlik Cloud con 20 escenarios `mig_*` ejecutados
+> contra el tenant y el laboratorio Impala: 18 cumplen sus comprobaciones y 2 tienen un fallo medido (texto
+> especial en Impala y la comparación final de la cadena de Automate; el corte de la cadena sí se confirma).
+> Detalle en `09-migracion.md`.
+>
 > **Actualización 2026-12-12.** Hoy el MCP anuncia 74 herramientas (77 con `DFEMU_MCP_ALLOW_UI=1`) y la suite
 > da 980 pasan, 1 omitida. La interfaz está desactivada por defecto (`07-limitaciones-ui.md`) y la campaña de
 > extremo a extremo (archivos, script, Data Flow, Automate, Impala, SFTP, Drive) está en `08-automate.md`. El

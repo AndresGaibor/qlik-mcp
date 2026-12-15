@@ -67,14 +67,25 @@ def test_script_reload_rechaza_hueco_sin_valor():
         at.script_reload({"app": A}, "LOAD * FROM [{{tabla}}];")
 
 
+def test_script_reload_rechaza_sql_inseguro_tras_sustituir_huecos():
+    with pytest.raises(SafetyError):
+        at.script_reload({"app": A, "destino": "emu_x"},
+                         "SQL DROP TABLE default.ventas !EXECUTE_NON_SELECT_QUERY;")
+    with pytest.raises(ValueError, match="solo admite"):
+        at.script_reload({"app": A, "destino": "ventas; DROP TABLE x"},
+                         "LOAD {{destino}};")
+
+
 def test_do_reload_esperar_deja_el_modo_por_omision():
     bloque = at.do_reload(A, wait=True)
     assert _entrada(bloque, at.ENTRADA_RELOAD_MODO) is None
 
 
+
 def test_do_reload_continuar_usa_la_opcion_medida():
     bloque = at.do_reload(A, wait=False)
     assert _entrada(bloque, at.ENTRADA_RELOAD_MODO) == at.MODO_CONTINUAR
+
 
 
 def test_raw_api_rechaza_un_metodo_desconocido():
@@ -223,6 +234,15 @@ def test_set_params_rechaza_tabla_sin_prefijo_sin_escribir():
     with pytest.raises(SafetyError):
         at.set_params(Bridge(runner=runner, apply=True), A, {"table": "ventas"})
     assert not [c for c in runner.calls if c[0] == "PUT"]
+
+
+def test_set_params_no_inyecta_sql_en_script():
+    ws = at.build_workspace(at.script_reload({"app": A, "destino": "emu_a"},
+                                              "SQL DROP TABLE default.{{destino}};"))
+    with pytest.raises(SafetyError):
+        at.aplica_params(ws, {"destino": "ventas"})
+    actualizado = at.aplica_params(ws, {"destino": "emu_b"})
+    assert _valor(actualizado["blocks"], "Script").endswith("{ $.p_destino };")
 
 
 def test_el_espacio_de_trabajo_no_lleva_datos_del_tenant():

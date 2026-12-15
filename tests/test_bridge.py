@@ -279,6 +279,22 @@ def test_upload_datafile_nombre_sin_prefijo_se_rechaza(tmp_path):
     assert runner.calls == []
 
 
+def test_upload_datafile_accepts_excel_workbook(tmp_path):
+    local = _subida(tmp_path, nombre="emu_mig_mensual.xlsx")
+    vistos = []
+
+    def runner(args):
+        vistos.append(args)
+        return 0, '{"id": "f1", "name": "emu_mig_mensual.xlsx"}', ""
+
+    b = Bridge(runner=runner, apply=True, audit_path=str(tmp_path / "audit.jsonl"))
+    assert b.upload_datafile(local, "emu_mig_mensual.xlsx", CONEXION_ID, SB) == {
+        "id": "f1", "name": "emu_mig_mensual.xlsx",
+    }
+    assert vistos == [["data-file", "create", "--name", "emu_mig_mensual.xlsx",
+                       "--connectionId", CONEXION_ID, "--file", local, "--resumable", "--json"]]
+
+
 def test_upload_datafile_extension_no_admitida(tmp_path):
     local = _subida(tmp_path, nombre="emu_x.exe")
     b, runner = make({}, tmp_path, apply=True)

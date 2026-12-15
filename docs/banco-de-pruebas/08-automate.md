@@ -59,8 +59,12 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
   vacía e inserta), `append` (crea si no existe e inserta). Cada destino lleva su propio bloque con tablas internas
   `dfemu_<n>_*`: medido, reutilizar las del bloque anterior hace fallar la recarga. La tabla debe llevar `emu_`;
   el esquema debe existir (no se crea) y solo admite letras, dígitos y `_`. Medido con dos tablas en `default`;
-  otro esquema no se ha probado en el tenant. `do_reload` no falla el run si la recarga termina `FAILED`:
-  `dfemu_automation_run` lo detecta en el debug y añade `AVISO: ... una recarga fallo`.
+  otro esquema (`poc_ingesta_parquet`) probado el 2026-12-15: 150 filas; esquema inexistente: `FAILED` con
+  diagnóstico. Medido: `Do Reload` no falla el run si la recarga termina
+  `FAILED`, y `Throw Error On Failed Reload` no lo cambia. `recargas` añade tras cada Do Reload un bloque
+  `Condition` (`{$.DoReload_n.status}` igual a `SUCCEEDED`) con la rama `no` vacía; `dfemu_automation_run`
+  avisa de las recargas fallidas en automatizaciones anteriores. La prueba de corte (`mig_cadena_fallo`) confirma
+  que la cadena se detiene; la comparación final de esa prueba sigue fallando: ver `09-migracion.md`.
 - **Lo más sencillo: `dfemu_pipeline_create {flow}`.** El usuario no da esquema, tipos, rutas ni conexión: lee los
   `STORE ... INTO [lib://...]` del flujo, propone una tabla `emu_<archivo>` por archivo (minúsculas, sin acentos),
   usa la única conexión Impala visible (con varias pide `connection`) y crea la automatización `<flujo>_a_impala`

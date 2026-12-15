@@ -132,7 +132,7 @@ class AppTools(ToolsBase):
     def task_list(self, app: str) -> str:
         from ... import tasks
 
-        ref = self._flow(app)
+        ref = self._app(app)
         rows = tasks.list_tasks(self.bridge(False), ref.app_id)
         if not rows:
             return f"{ref.name}: sin tareas"
@@ -142,7 +142,7 @@ class AppTools(ToolsBase):
     def task_schedule(self, app: str, name: str, recurrence: str, timezone: str = "UTC", enabled: bool = False) -> str:
         from ... import tasks
 
-        ref = self._flow(app)
+        ref = self._app(app)
         self._check_write(ref.name, ref.space_id, "la app de la tarea")
         t = tasks.schedule(self.bridge(True), ref.app_id, name, recurrence, timezone, enabled)
         return f"tarea {t.get('id')} creada ({'habilitada' if t.get('enabled') else 'deshabilitada'})"

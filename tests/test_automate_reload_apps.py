@@ -89,6 +89,10 @@ def test_cada_recarga_apunta_a_su_app_y_espera_el_resultado():
         entradas = {i["id"]: i for i in bloque["inputs"]}
         assert entradas[at.ENTRADA_RELOAD_APP]["value"] == app
         assert entradas[at.ENTRADA_RELOAD_MODO]["value"] is None  # sin modo continuar: se espera la recarga
+    condiciones = [b for b in _bloques(r) if b["type"] == "IfElseBlock"]
+    assert len(condiciones) == 2
+    for condicion in condiciones:
+        assert condicion["childTrueId"] and condicion["childFalseId"] is None
 
 
 def test_los_nombres_de_bloque_son_unicos():

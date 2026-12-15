@@ -82,7 +82,14 @@ class FakeEngine:
         self.paginas.append(pagina)
         tam = datafiles.PAGE_ROWS
         filas = [f for f in self.filas if (f[0] - 1) // tam + 1 == pagina]
-        matriz = [[{"qText": str(n)}, *[{"qText": "-" if v is None else v} for v in vals]] for n, vals in reversed(filas)]
+        solicitados = [arg.removeprefix("Only([").removesuffix("])")
+                       for arg in args if arg.startswith("Only([") and arg.endswith("])")]
+        matriz = []
+        for numero, valores in reversed(filas):
+            por_campo = dict(zip(self.campos, valores, strict=True))
+            matriz.append([{"qText": str(numero)}, *[
+                {"qText": "-" if por_campo[campo] is None else por_campo[campo]} for campo in solicitados
+            ]])
         return json.dumps([{"qMatrix": matriz}])
 
 
@@ -189,6 +196,14 @@ def test_script_de_lib_carga_con_recno_y_limita_filas():
     assert "Ceil(__rowno / 500) AS __page" in script
 
 
+def test_sql_export_numbers_rows_after_materializing_odbc_result():
+    script = datafiles._script({"sql": "SELECT 1 AS n", "connection": "S:Impala"}, 10)
+
+    assert "[dfemu_raw]: SQL SELECT 1 AS n;" in script
+    assert "[dfemu_src]: LOAD *, RowNo() AS __rowno RESIDENT dfemu_raw;" in script
+    assert "DROP TABLE dfemu_raw;" in script
+
+
 def test_script_sql_exige_conexion_sin_comillas_y_una_sola_fuente():
     with pytest.raises(ValueError, match="no válidas"):
         datafiles._script({"sql": "SELECT 1", "connection": "a'b"}, 10)
@@ -208,6 +223,34 @@ def test_engine_export_csv_lee_las_paginas_en_orden_de_fila(tmp_path, monkeypatc
     assert motor.paginas == [1, 2]
     with dest.open(encoding="utf-8", newline="") as f:
         assert list(csv.reader(f)) == [["ciudad", "monto"], ["Quito", "10"], ["Guayaquil", ""], ["Cuenca", "30"]]
+
+
+class FakeTruncatedEngine(FakeEngine):
+    def cli_read(self, args):
+        output = super().cli_read(args)
+        if args[:2] != ["app", "tables"] and sum(arg.startswith("Only([") for arg in args) > 2:
+            result = json.loads(output)
+            result[0]["qMatrix"] = result[0]["qMatrix"][:-1]
+            return json.dumps(result)
+        return output
+
+
+def test_export_reintenta_matrices_anchas_por_bloques_de_columnas(monkeypatch):
+    monkeypatch.setattr(datafiles, "PAGE_ROWS", 3)
+    motor = FakeTruncatedEngine(
+        ["a", "b", "c", "d"],
+        [(1, ["a1", "b1", "c1", "d1"]), (2, ["a2", "b2", "c2", "d2"]),
+         (3, ["a3", "b3", "c3", "d3"])],
+    )
+
+    registros = datafiles._leer_paginas(motor, APP, motor.campos, len(motor.filas))
+
+    assert registros == {
+        1: ["a1", "b1", "c1", "d1"],
+        2: ["a2", "b2", "c2", "d2"],
+        3: ["a3", "b3", "c3", "d3"],
+    }
+    assert motor.paginas == [1, 1, 1]
 
 
 def test_engine_export_parquet_tiene_las_mismas_filas_que_el_motor(tmp_path, monkeypatch):

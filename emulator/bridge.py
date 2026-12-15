@@ -21,7 +21,7 @@ TOOLS_DIR = os.path.join(ROOT, ".tools", "qlik")  # donde `dfemu setup` instala 
 CLI_FILE = os.path.join(TOOLS_DIR, "qlik.exe" if os.name == "nt" else "qlik")
 TIMEOUT_S = 60
 VALIDATE = "v1/apps/validatescript"  # única escritura-lectura permitida sin simulación
-ALLOWED_UPLOAD = (".csv", ".parquet", ".qvd", ".txt", ".json")  # extensiones que admite DataFiles
+ALLOWED_UPLOAD = (".csv", ".parquet", ".qvd", ".txt", ".json", ".xlsx")  # extensiones habilitadas para subir
 
 
 class BridgeError(Exception):

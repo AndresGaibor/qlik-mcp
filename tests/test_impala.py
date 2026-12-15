@@ -20,6 +20,9 @@ def test_writer_infiere_bigint_double_y_permite_desactivarlo():
     assert "Num#(" in s and "Fabs" not in s
     assert "'TIMESTAMP'" in s and "AS TIMESTAMP)" in s  # fechas ISO sin que el usuario declare el tipo
     assert "If(vTy = 'BIGINT', Num(Num#(vVal, '.', ''), '0'" in s  # un entero no se inserta como 1.0000 (DECIMAL)
+    assert "chr(39), chr(39) & ', chr(39), '" in s
+    assert "'$', chr(39) & ', chr(36), '" in s and "'concat('" in s
+    assert "chr(10)" in s and "chr(13)" in s and "chr(9)" in s and "chr(92)" in s
     plain = impala.writer_script("S:Impala", "emu_tipos", "lib://S:DataFiles/emu_x.parquet", infer_types=False)
     assert "LET vType = 'STRING';" in plain
 

@@ -153,6 +153,16 @@ def test_un_error_del_tenant_vuelve_sin_host_ni_url():
     assert "<host>" in salida and "<tenant>" in salida
 
 
+def test_redaccion_cubre_ipv4_y_host_compuesto_con_direccion():
+    from emulator import redact
+
+    texto = redact.texto("resolución fallida en 127.0.0.1 y Cloudera_Impala_192.0.2.42")
+    assert "127.0.0.1" not in texto
+    assert "192.0.2.42" not in texto
+    assert "Cloudera_Impala" not in texto
+    assert texto.count("<host>") == 2
+
+
 def test_la_redaccion_deja_en_paz_a_los_archivos_y_las_versiones():
     from emulator import redact
 

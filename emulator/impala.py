@@ -30,8 +30,8 @@ _LOAD = {
     ".xlsx": "ooxml, embedded labels",
 }
 _STORE = {
-    ".csv": "txt, utf8, embedded labels, delimiter is ',', msq",
-    ".txt": "txt, utf8, embedded labels, delimiter is ',', msq",
+    ".csv": "txt, delimiter is ','",
+    ".txt": "txt, delimiter is ','",
     ".parquet": "parquet",
     ".qvd": "qvd",
 }
@@ -181,8 +181,13 @@ def writer_script(
              "Sum(If(IsNum(Num#([$(vF)], '.', '')) and Frac(Num#([$(vF)], '.', '')) <> 0, 1, 0)) AS fr, "
              "Sum(If(IsNum(Num#([$(vF)], '.', '')) and Len(Text([$(vF)])) > 1 and Left(Text([$(vF)]), 1) = '0' "
              "and Mid(Text([$(vF)]), 2, 1) <> '.', 1, 0)) AS lz, "
-             "Sum(If(Len(Trim([$(vF)])) = 0, 0, If(IsNum(Alt(Timestamp#(Replace(Text([$(vF)]), 'T', ' '), "
-             "'YYYY-MM-DD hh:mm:ss'), Timestamp#(Text([$(vF)]), 'YYYY-MM-DD'))), 0, 1))) AS nt, "
+             "Sum(If(Len(Trim([$(vF)])) = 0, 0, If("
+             "(IsNum(Timestamp#(Replace(Text([$(vF)]), 'T', ' '), 'YYYY-MM-DD hh:mm:ss')) "
+             "and Timestamp(Timestamp#(Replace(Text([$(vF)]), 'T', ' '), 'YYYY-MM-DD hh:mm:ss'), "
+             "'YYYY-MM-DD hh:mm:ss') = Replace(Text([$(vF)]), 'T', ' ')) "
+             "or (IsNum(Timestamp#(Text([$(vF)]), 'YYYY-MM-DD')) "
+             "and Date(Timestamp#(Text([$(vF)]), 'YYYY-MM-DD'), 'YYYY-MM-DD') = Text([$(vF)])), "
+             "0, 1))) AS nt, "
              "Max(Len(Text([$(vF)]))) AS mx, Sum(If(Len(Trim([$(vF)])) > 0, 1, 0)) AS cnt RESIDENT dfemu_src;"),
             ("  LET vType = If(Alt(Peek('cnt', 0, 'dfemu_t'), 0) = 0, 'STRING', "
              "If(Alt(Peek('nn', 0, 'dfemu_t'), 0) = 0 and Alt(Peek('lz', 0, 'dfemu_t'), 0) = 0, "
@@ -243,8 +248,16 @@ def writer_script(
         "      LET vVal = Peek(FieldName(i, 'dfemu_src'), r, 'dfemu_src');",
         "      LET vTy = Peek('t', i - 1, 'dfemu_types');",
         "      LET vTs = If(vTy = 'TIMESTAMP', Alt(Timestamp#(Replace(vVal, 'T', ' '), 'YYYY-MM-DD hh:mm:ss'), Timestamp#(vVal, 'YYYY-MM-DD')), 0);",
+        ("      LET vEscaped = 'concat(' & chr(39) & "
+         "Replace(Replace(Replace(Replace(Replace(Replace(vVal, chr(39), chr(39) & ', chr(39), ' & chr(39)), "
+         "chr(92), chr(39) & ', chr(92), ' & chr(39)), "
+         "'$', chr(39) & ', chr(36), ' & chr(39)), "
+         "chr(10), chr(39) & ', chr(10), ' & chr(39)), "
+         "chr(13), chr(39) & ', chr(13), ' & chr(39)), "
+         "chr(9), chr(39) & ', chr(9), ' & chr(39)) "
+         "& chr(39) & ', ' & chr(39) & chr(39) & ')';"),
         ("      LET vRow = vRow & If(i > 1, ', ') & If(IsNull(vVal) or Len(vVal) = 0, 'NULL', "
-         "If(vTy = 'STRING', chr(39) & Replace(Replace(vVal, '\\', '\\\\'), chr(39), '\\' & chr(39)) & chr(39), "
+         "If(vTy = 'STRING', vEscaped, "
          "If(vTy = 'TIMESTAMP', 'CAST(' & chr(39) & Timestamp(vTs, 'YYYY-MM-DD hh:mm:ss') & chr(39) & ' AS TIMESTAMP)', "
          "If(vTy = 'BIGINT', Num(Num#(vVal, '.', ''), '0', '.', ''), "
          "Num(Num#(vVal, '.', ''), '0.##############', '.', '')))));"),

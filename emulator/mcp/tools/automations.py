@@ -193,7 +193,7 @@ class AutomationTools(ToolsBase):
         return resumen + self._recargas_fallidas(b, automation, rid)
 
     def _recargas_fallidas(self, b: Any, automation: str, rid: str) -> str:
-        """Do Reload no falla la automatizacion si la recarga termina FAILED: se avisa leyendo el debug."""
+        """Avisa si falla una recarga en automatizaciones anteriores a Throw Error On Failed Reload."""
         from ... import automate
 
         try:

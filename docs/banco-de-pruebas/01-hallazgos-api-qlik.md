@@ -305,6 +305,25 @@ Solo se midió la configuración regional en-US: otras conservan el formato ISO 
 - **Ventanas (`window`)**: los tipos válidos son `FIRST`, `AVG`, `MAX`, `CONCATENATE`, `LAST`, `SUM`, `COUNT_DISTINCT`, `ROW_NUMBER`, `COUNT`, `MIN` y `RANK`. **`DENSE_RANK` no existe** (el servidor responde `BAD_REQUEST ... not one of the values accepted for Enum class`). Todas están emuladas y verificadas. Qlik las genera como `Window(agg(c), partición, 'ASC'|'DESC', orden[, 1, inicio, fin])`: `PRECEDING n` es `-n`, `CURRENT` es `0`, `FOLLOWING n` es `n`, `UNLIMITED` es `Unbounded()`, y sin rango la agregación abarca toda la partición. Dos rarezas medidas: `Window(Avg())` devuelve **8 cifras significativas** (`-246.66667`; lo confirmó la suma de 500 filas, no 5 decimales), y `Concat` junta los valores **ordenados por su texto**, no por el orden de la ventana. Las filas salen en el orden de origen.
 - **Agregaciones** reales en los flujos: `SUM`, `AVG`, `COUNT`, `MEDIAN`, `MAX`, `MIN`, `COUNT_DISTINCT`. **Filtros**: `EQUAL`, `NOT_EQUAL`, `GREATER`, `GREATER_OR_EQUAL`, `LOWER`, `LOWER_OR_EQUAL`, `IS_NOT_NULL`, `MATCH_REGEX`, con `logicalOpType` `ALL` o `ANY`. **Joins**: `INNER_JOIN`, `LEFT_OUTER_JOIN`, `FULL_OUTER_JOIN`.
 
+### Campaña de migración SAS → Qlik (2026-12-15)
+
+Medido en el tenant con `scripts/e2e_migracion.py` (detalle y tablas en `09-migracion.md`):
+
+- **Lectura de archivos**: `STORE` a `.csv` solo admite `(txt, delimiter is ',')` en el flujo medido. `DataFiles`
+  rechaza `.qvs` (se usa `.txt`) y acepta `.xlsx` como fuente (`ooxml`, `table is [Hoja]`).
+- **SFTP**: leer un archivo `cp1252` con `utf8` lo rechaza el motor; con `codepage 1252` los acentos se leen bien.
+- **Recarga de `LOAD` sobre un archivo vacío**: `SUCCEEDED`, y el archivo de salida existe con cero filas.
+- **Texto**: el `LOAD` recorta espacios de los extremos de cada celda; un emoji fuera del plano básico llega como
+  dos U+FFFD.
+- **Cambios de esquema**: `append` con una columna nueva `FAILED` con `diagnostico:` (la tabla no cambia);
+  `replace` con la columna nueva `SUCCEEDED`; `truncate` con fuente vacía `SUCCEEDED` y deja la tabla con
+  0 filas. Un flujo de Data Flow con una columna que desaparece del archivo `FAILED` con diagnóstico.
+- **Parquet como fuente de Data Flow**: `FAILED` (`fuente Parquet no disponible`). Vía soportada: staging en CSV.
+- **Exportación de tablas anchas**: la lectura se corta sin paginar (`se leyeron N filas de M`); paginar.
+- **Reloj**: `Timestamp(Now())` y `Timestamp(UTC())` devuelven el mismo valor en el registro; no concluyente.
+- **Do Reload**: no falla el run aunque la recarga termine `FAILED`; `Throw Error On Failed Reload` no lo cambia.
+  El bloque `Condition` detiene la cadena en `mig_cadena_fallo`; la comparación final de esa prueba falla (pendiente).
+
 ### Límites que quedan
 - `Avg` sobre valores grandes (~1,7·10⁹) sale cuantizado en Qlik (ver 9 ter); la batería usa solo `COUNT` y `SUM` en el caso de agregación simple.
 - `split-field` con `parts` mayor que 2 supone la misma regla (solo se midió con 2).

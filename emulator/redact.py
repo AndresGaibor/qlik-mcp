@@ -16,6 +16,7 @@ _URL = re.compile(r"https?://[^\s'\"<>]+")
 # Un dominio necesita su extensión: así no se come nombres de archivo ni versiones.
 _DOMINIO = re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|cloud|app|dev|ai|co|us|eu|es|uk|de)\b",
                       re.IGNORECASE)
+_HOST_IP = re.compile(r"(?<![A-Za-z0-9])[\w.-]*\d{1,3}(?:\.\d{1,3}){3}(?![A-Za-z0-9])")
 # JWT y cadenas largas con pinta de clave (la API key de Qlik es base64 largo)
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)*\b")
 _LARGO = re.compile(r"\b[A-Za-z0-9_-]{40,}\b")
@@ -30,6 +31,7 @@ def _limpia(valor: object) -> str:
     limpio = _URL.sub("<tenant>", str(valor))
     limpio = _JWT.sub("<clave>", limpio)
     limpio = _LARGO.sub("<valor>", limpio)
+    limpio = _HOST_IP.sub("<host>", limpio)
     return _DOMINIO.sub("<host>", limpio)
 
 

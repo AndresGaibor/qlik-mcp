@@ -7,7 +7,9 @@ que lo nombra, en vez de inventar ids:
 - Do Reload: `run_mode` es opcional y su valor por omisión es "Wait for reload to complete"
   (descripción del conector), así que esperar es dejar el valor vacío;
 - método HTTP: GET y POST se guardan con el id de opción que usa el tenant; los demás
-  (`HTTP_METODOS`) se guardan con su nombre (lo que anuncia el conector).
+  (`HTTP_METODOS`) se guardan con su nombre (lo que anuncia el conector);
+- `Do Reload` no hace fallar el run aunque la recarga termine `FAILED` (`Throw Error On Failed Reload`
+  medido sin efecto): `recargas` corta la cadena con un bloque `Condition` tras cada recarga.
 
 `set_params` cambia solo el valor de las variables `p_<clave>`; las claves que no existen
 en la automatización se rechazan, y `table` se valida con la misma guarda de prefijo que el
@@ -121,6 +123,20 @@ def do_reload(app_ref: str, wait: bool = True, nombre: str = "DoReload") -> Bloq
                            {"id": ENTRADA_RELOAD_PARCIAL, "type": "select", "value": None}])
 
 
+def si_recarga_ok(nombre_recarga: str) -> Bloque:
+    """Condición que deja seguir la cadena solo si la recarga terminó `SUCCEEDED`.
+
+    Medido: `Throw Error On Failed Reload` (con `Yes`, `yes`, `true`, `True`) no detiene el run, así que
+    el corte se hace con una rama: la rama `no` queda vacía y el run termina sin ejecutar el resto.
+    """
+    return _bloque("IfElseBlock", f"si_{nombre_recarga}", "Condition",
+                   inputs=[{"id": "conditions", "type": "custom", "structure": {},
+                            "value": {"mode": "all", "conditions": [
+                                {"input1": f"{{ $.{nombre_recarga}.status }}", "operator": "=",
+                                 "input2": "SUCCEEDED"}]}}],
+                   collapsed=[{"isCollapsed": False, "name": n} for n in ("both", "yes", "no")])
+
+
 def raw_api(metodo: str, ruta: str, cuerpo: str = "") -> Bloque:
     if metodo not in HTTP_METODOS:
         raise ValueError(f"método HTTP no admitido: {metodo} (usa {', '.join(HTTP_METODOS)})")
@@ -151,7 +167,12 @@ def build_workspace(steps: list[dict[str, Any]]) -> dict[str, Any]:
         b["x"] = 0
         b["y"] = 120 * i
     for anterior, siguiente in itertools.pairwise(bloques):
-        anterior["childId"] = siguiente["id"]
+        if anterior["type"] == "IfElseBlock":
+            anterior["childId"] = None
+            anterior["childTrueId"] = siguiente["id"]
+            anterior["childFalseId"] = None
+        else:
+            anterior["childId"] = siguiente["id"]
     variables: list[dict[str, str]] = []
     vistos: set[str] = set()
     for b in bloques:
@@ -173,6 +194,8 @@ def _valida_valor(clave: str, valor: object) -> str:
         impala.check_database(valor)
     if base == "source":
         impala.check_source(valor)
+    if base not in {"app", "mode", "database", "source", "table"} and not re.fullmatch(r"[\w.:/-]*", valor):
+        raise ValueError(f"el parámetro `{clave}` solo admite letras, dígitos y . : / - _")
     if base == "table":
         prefijos = policy.load().prefixes
         if not valor.startswith(prefijos):
@@ -202,6 +225,10 @@ def script_reload(params: dict[str, str], script_template: str) -> list[Bloque]:
     faltan = sorted(set(_HUECO.findall(script_template)) - set(params))
     if faltan:
         raise ValueError(f"el script usa {', '.join('{{' + f + '}}' for f in faltan)} sin valor en `params`")
+    script_para_validar = _HUECO.sub(lambda m: params[m.group(1)], script_template)
+    if "dfemu:guard-table vTable" in script_template:
+        script_para_validar = ""
+    policy.check_sql(script_para_validar)
     script = _HUECO.sub(lambda m: "{ $.p_" + m.group(1) + " }", script_template)
     return [*_variables_p(params), variable("Script", script),
             set_load_script("{ $.p_app }", "{ $.Script }"),
@@ -336,7 +363,8 @@ def recargas(app_ids: list[str]) -> list[Bloque]:
     pasos: list[Bloque] = []
     for n, app_id in enumerate(app_ids, 1):
         pasos += [do_reload(_valida_valor("app", app_id), wait=True, nombre=f"DoReload_{n}"),
-                  output(f"{{ $.DoReload_{n} }}", nombre=f"output_{n}")]
+                  output(f"{{ $.DoReload_{n} }}", nombre=f"output_{n}"),
+                  si_recarga_ok(f"DoReload_{n}")]
     return pasos
 
 
@@ -377,6 +405,15 @@ def aplica_params(workspace: dict[str, Any], params: object) -> dict[str, Any]:
         clave = str(b["name"])[2:]
         if clave in valores:
             b["operations"][0]["value"] = valores[clave]
+    script_block = next((b for b in bloques if b.get("type") == "VariableBlock" and b.get("name") == "Script"), None)
+    if script_block is not None:
+        script = str(script_block.get("operations", [{}])[0].get("value", ""))
+        sustituye = {str(b["name"])[2:]: str(b.get("operations", [{}])[0].get("value", ""))
+                     for b in variables}
+        sustituye.update(valores)
+        script = re.sub(r"\{\s*\$\.p_(\w+)\s*\}",
+                        lambda m: sustituye.get(m.group(1), m.group(0)), script)
+        policy.check_sql(script)
     return ws
 
 
