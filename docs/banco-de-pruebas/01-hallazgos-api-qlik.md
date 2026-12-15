@@ -318,7 +318,7 @@ Medido en el tenant con `scripts/e2e_migracion.py` (detalle y tablas en `09-migr
 - **Cambios de esquema**: `append` con una columna nueva `FAILED` con `diagnostico:` (la tabla no cambia);
   `replace` con la columna nueva `SUCCEEDED`; `truncate` con fuente vacía `SUCCEEDED` y deja la tabla con
   0 filas. Un flujo de Data Flow con una columna que desaparece del archivo `FAILED` con diagnóstico.
-- **Parquet como fuente de Data Flow**: `FAILED` (`fuente Parquet no disponible`). Vía soportada: staging en CSV.
+- **Parquet como fuente de Data Flow**: aceptada con `formatSpec` `(parquet)`; con el de CSV la recarga fallaba.
 - **Exportación de tablas anchas**: la lectura se corta sin paginar (`se leyeron N filas de M`); paginar.
 - **Reloj**: `Timestamp(Now())` y `Timestamp(UTC())` devuelven el mismo valor en el registro; no concluyente.
 - **Do Reload**: no falla el run aunque la recarga termine `FAILED`; `Throw Error On Failed Reload` no lo cambia.

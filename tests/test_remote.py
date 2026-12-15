@@ -3,6 +3,12 @@ import os
 import sys
 
 import pytest
+from emulator.remote import _format_spec
+
+
+def test_format_spec_parquet_y_csv():
+    assert _format_spec("x.parquet") == "(parquet)"
+    assert _format_spec("x.CSV").startswith("(txt, utf8")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)

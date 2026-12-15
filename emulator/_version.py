@@ -5,4 +5,4 @@ el CLI, el servidor MCP y el diagnóstico. Aquí va **solo el literal**, sin có
 setuptools la lee sin importar el paquete (que carga `dfemu.local.json` al importarse).
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

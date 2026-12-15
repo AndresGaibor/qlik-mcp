@@ -6,6 +6,21 @@ Todo lo que cambia de cara a quien usa el paquete se anota aquí. Formato:
 
 ## [Sin publicar]
 
+## [1.1.0] - 2026-12-15
+
+### Añadido
+- Campaña de migración SAS Studio → Qlik Cloud (`scripts/e2e_migracion.py`, 20 escenarios) y perfil del corpus (`scripts/sas_perfil.py`); ver `docs/banco-de-pruebas/09-migracion.md`.
+- Fuentes Parquet/QVD en Data Flow (`formatSpec` por extensión); subida de `.xlsx` a DataFiles.
+
+### Cambiado
+- `reload_apps` y `dataflow_to_impala` cortan la cadena con un bloque `Condition` si una recarga no termina `SUCCEEDED` (`Throw Error On Failed Reload` no detiene el run).
+- Parámetros libres de Automate restringidos a `[\w.:/-]*`; `script_reload` y `aplica_params` pasan `policy.check_sql`.
+- Escritor de Impala escapa con fragmentos `chr`; el export de tablas anchas ya no pierde filas.
+
+### Corregido
+- `task_list` y `task_schedule` resolvían apps como flujos.
+- `redact.texto` oculta IPs de host.
+
 ## [1.0.0] - 2026-11-28
 
 Primera versión pensada para instalarse y usarse fuera del repositorio.

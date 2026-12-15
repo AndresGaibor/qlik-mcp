@@ -88,7 +88,7 @@ obligatorio fallido: `mig_texto_especial` y `mig_cadena_fallo`. Los pasos inform
 | `mig_cadena_fallo` | cadena de tablas temporales | `automation_create` con `reload_apps` de tres apps | las dos ejecuciones de la cadena terminan `finished`. **FALLA** la comparación de la tabla final en ambas (`BridgeError`: la recarga de comparación termina `FAILED` en la línea 2). La prueba de fallo sí pasa: el run se detiene y el paso 3 no se recarga (corrección A) |
 | `mig_contrato_datos` | fuente vacía, esquema que cambia | `writer_script` `replace`, `append`, `truncate`; Data Flow | ver detalle abajo |
 | `mig_volumen` | volumen | ver límites abajo | ver límites abajo |
-| `mig_flujo_completo` | extracción, join, agregado, publicación | extracción a CSV, Data Flow, `pipeline_create` | 12 grupos, 2 624 filas = DuckDB. Informativo: Parquet como fuente de Data Flow `FAILED` |
+| `mig_flujo_completo` | extracción, join, agregado, publicación | extracción a CSV, Data Flow, `pipeline_create` | 12 grupos, 2 624 filas = DuckDB. Informativo: Parquet como fuente de Data Flow aceptada con `(parquet)` |
 
 **`mig_contrato_datos`:** lectura vacía `SUCCEEDED` y el archivo se crea vacío; `truncate` con fuente vacía
 `SUCCEEDED` y la tabla queda con 0 filas (no conserva las 500 de antes); `append` con una columna nueva
@@ -129,8 +129,7 @@ condiciones, `unpivot`, pivot por script, tareas programadas, automatización pa
 parámetros con SQL.
 
 No funcionó o con límites:
-- Parquet como fuente de Data Flow: recarga `FAILED` (`fuente Parquet no disponible`). Vía soportada:
-  staging en CSV.
+- Parquet como fuente de Data Flow: aceptada desde que `Remote.add_source` manda `(parquet)` en `formatSpec` (antes `(txt, utf8…)` y la recarga fallaba).
 - UTF-8 en la importación SFTP: rechazado por el motor. Con `codepage 1252` los acentos se leen bien.
 - `.qvs` no se admite en DataFiles; `.txt` sí.
 - `truncate` con fuente vacía no falla: deja la tabla sin filas.

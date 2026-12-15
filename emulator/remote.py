@@ -8,7 +8,7 @@ import uuid
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlsplit
 
-from . import automate, policy
+from . import automate, impala, policy
 from .bridge import PREFIX, SANDBOX_SPACE_ID, Bridge, BridgeError, SafetyError, valid_id
 
 # Flujo base que solo se lee y se clona; se configura con DFEMU_BASE_APP.
@@ -95,6 +95,13 @@ def _ref(it: dict[str, Any]) -> FlowRef | None:
     if not app_id:
         return None
     return FlowRef(it.get("name") or "", app_id, it.get("spaceId") or "")
+
+
+def _format_spec(nombre: str) -> str:
+    """`formatSpec` de la fuente: CSV como siempre; Parquet/QVD con su formato (`impala.load_format`)."""
+    if nombre.lower().endswith((".parquet", ".qvd")):
+        return f"({impala.load_format(nombre)})"
+    return "(txt, utf8, embedded labels, delimiter is ',', msq)"
 
 
 class Remote:
@@ -294,7 +301,7 @@ class Remote:
             "tables": [{"databaseName": it.get("name"), "dataconnectorName": clave,
                         "dataconnectorPrefix": prefijo, "fields": [{"name": c} for c in columnas],
                         "tableName": tabla, "tableAlias": tabla,
-                        "formatSpec": "(txt, utf8, embedded labels, delimiter is ',', msq)", "ownerName": "TYPE9_CSV"}],
+                        "formatSpec": _format_spec(it.get("name") or ""), "ownerName": "TYPE9_CSV"}],
             "qri": attrs.get("secureQri") or attrs.get("qri"), "datasetId": it.get("resourceId")}]}
         res = self._b.post(f"v1/dataflow-apps/{_check(app_id)}/datasources", cuerpo) or {}
         source_id = res.get("id") or next((s.get("sourceId") for s in
