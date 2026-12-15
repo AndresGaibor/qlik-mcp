@@ -353,6 +353,7 @@ def dataflow_to_impala(params: dict[str, str]) -> list[Bloque]:
     # la recarga del Data Flow va antes de reescribir y recargar el script del escritor
     return [*_variables_p({"dataflow_app": params["dataflow_app"]}), *pasos[:-3],
             do_reload("{ $.p_dataflow_app }", wait=True).copy() | {"name": "DoReloadDataflow"},
+            si_recarga_ok("DoReloadDataflow"),
             *pasos[-3:]]
 
 
