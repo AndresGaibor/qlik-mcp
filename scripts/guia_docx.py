@@ -299,10 +299,10 @@ def contenido() -> None:
         [0.8, 5.2, 10])
     aviso("Medido en Automate:", "`regexparseall` falla si el grupo de captura contiene `lib://` o `[^\\]]`; por eso se usa "
           "`\\[(lib:.*?)\\]`. Y no hay bloque de error: las ramas «no» terminan en un Output con el mensaje.")
-    aviso("Sin medir:", "esta lista de bloques es la de la plantilla que se probó en el tenant. La plantilla probada "
-          "llevaba la conexión y la ruta del resumen escritas dentro del script; aquí van como las variables "
-          "`p_connection` y `p_summary`, con el mismo mecanismo `{ $.p_x }` que `p_database`, pero esas dos no se "
-          "ejecutaron así.")
+    callout("Medido:", "esta lista de bloques es la de la plantilla probada en el tenant, con la conexión y la ruta del "
+            "resumen pasadas como las variables `p_connection` y `p_summary` dentro del script. Con ellas, la "
+            "automatización terminó sin avisos, las dos tablas quedaron con 20 000 y 10 filas (`estado = ok`) y el "
+            "resumen se guardó en la ruta de `p_summary`.")
     head("4.3 El script", 3)
     para("Está en el **Anexo**. Pégalo entero en la variable `Script` y no lo toques: lo único que lleva son "
          "marcas `{ $.p_... }` y `{ $.Archivos }` que Automate sustituye en cada ejecución.")
