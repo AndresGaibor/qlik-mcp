@@ -22,7 +22,8 @@ from docx.shared import Cm, Pt, RGBColor
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from emulator import automate_templates as at  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts"))
+import automatizacion_simple  # noqa: E402
 
 VERDE = RGBColor(0x0A, 0x5C, 0x3A)
 doc = Document()
@@ -194,22 +195,10 @@ def pie() -> None:
     campo(r, "PAGE")
 
 
-CONEXION = "Espacio:Conexion_Impala"
-RESUMEN = "lib://Espacio:DataFiles/emu_demo_resumen.csv"
-
-
 def script_automate() -> str:
-    """Valor de la variable `Script` de la plantilla probada, con conexión y resumen como variables `p_`."""
-    steps = at.plantilla("dataflow_to_impala", {"app": "a" * 24, "dataflow": "emu_demo", "connection": CONEXION,
-                                                  "summary": RESUMEN})
-    bloque = next(b for b in at.build_workspace(steps)["blocks"] if b["name"] == "Script")
-    texto = str(bloque["operations"][0]["value"])
-    for viejo, nuevo in ((f"LIB CONNECT TO '{CONEXION}'", "LIB CONNECT TO '{ $.p_connection }'"),
-                         (f"INTO [{RESUMEN}]", "INTO [{ $.p_summary }]")):
-        if texto.count(viejo) != 1:
-            raise ValueError(f"el script de la plantilla cambió: no aparece una vez `{viejo}`")
-        texto = texto.replace(viejo, nuevo)
-    return texto
+    """Valor de la variable `Script` de la automatización que se entrega (la plantilla probada, sin editar)."""
+    bloque = next(b for b in automatizacion_simple.pasos() if b["name"] == "Script")
+    return str(bloque["operations"][0]["value"])
 
 
 SCRIPT = script_automate()
@@ -224,15 +213,14 @@ def contenido() -> None:
         ["Archivo de origen", "El CSV con los datos de partida", "Qlik Cloud, archivos de datos del espacio"],
         ["Data Flow", "Transforma y escribe los archivos de salida", "Qlik Cloud, flujos de datos"],
         ["App escritora", "Una app **vacía**: Automate le pone el script en cada ejecución", "Qlik Cloud, apps"],
-        ["Automatización", "Contiene las variables, el script genérico y los pasos", "Qlik Automate"]], [3.4, 7.2, 5.4])
+        ["Automatización", "Se importa de un archivo ya hecho; eliges el flujo y la app en listas y rellenas 5 variables", "Qlik Automate"]], [3.4, 7.2, 5.4])
     head("Qué pasa en cada ejecución", 2)
     table(["Paso", "Qué hace"], [
-        ["1", "Busca el Data Flow por su nombre exacto."],
-        ["2", "Lee el script del flujo y extrae los archivos que escribe (sus destinos). Si cambias un destino, lo detecta solo."],
-        ["3", "Recarga el Data Flow. Si falla, se detiene y lo dice."],
-        ["4", "Escribe en la app escritora el script genérico con tus variables y la recarga."],
-        ["5", "El script lee cada archivo, deduce los tipos, crea la tabla según el modo, inserta por lotes y comprueba el recuento."],
-        ["6", "Deja un CSV de resumen: filas, columnas, tipos y segundos por archivo."]], [1.5, 14.5])
+        ["1", "Lee el script del Data Flow que elegiste y extrae los archivos que escribe (sus destinos). Si cambias un destino, lo detecta solo."],
+        ["2", "Recarga el Data Flow. Si falla, se detiene y lo dice."],
+        ["3", "Escribe en la app escritora el script genérico con tus variables y la recarga."],
+        ["4", "El script lee cada archivo, deduce los tipos, crea la tabla según el modo, inserta por lotes y comprueba el recuento."],
+        ["5", "Deja un CSV de resumen: filas, columnas, tipos y segundos por archivo."]], [1.5, 14.5])
     head("Tipos y nombres que deduce", 2)
     bullets(["`BIGINT`: enteros de hasta 18 dígitos sin ceros a la izquierda.",
              "`DOUBLE`: decimales. `TIMESTAMP`: `AAAA-MM-DD` o `AAAA-MM-DD hh:mm:ss`. `STRING`: todo lo demás.",
@@ -267,48 +255,44 @@ def contenido() -> None:
           "prueba se resolvió con dos fuentes del mismo archivo, una para cada rama.")
     head("Paso 3. Crear la app escritora (vacía)", 2)
     para("Crea una **app nueva** en el espacio, por ejemplo `emu_poc_ventas_a_impala_app`, y **no le pongas nada**. "
-         "Anota su **id**: es el texto largo de la dirección cuando la abres (`.../app/<id>/...`). Lo usarás como "
-         "`p_app`.")
-    head("Paso 4. Crear la automatización", 2)
-    para("En **Qlik Automate** crea una automatización nueva. Es lo único que se configura.")
-    head("4.1 Variables (lo único que cambias)", 3)
-    table(["Variable", "Valor", "Para qué"], [
-        ["`p_dataflow`", "`emu_poc_ventas`", "nombre exacto del Data Flow"],
-        ["`p_mode`", "`replace`", "`replace`, `append`, `truncate` o `create`"],
-        ["`p_database`", "`default`", "base de Impala que ya existe"],
-        ["`p_tables`", "(vacío)", "renombres opcionales `archivo=tabla|archivo=tabla`; vacío = automático"],
-        ["`p_connection`", "`Espacio:Conexion_Impala`", "tu conexión Impala, `Espacio:NombreConexion`"],
-        ["`p_summary`", "`lib://Espacio:DataFiles/emu_poc_resumen.csv`", "dónde se guarda el CSV de resumen"],
-        ["`p_app`", "id de la app escritora", "la app del paso 3"]], [3, 6.4, 6.6])
-    head("4.2 Bloques, en este orden", 3)
-    table(["#", "Bloque de Automate", "Configuración"], [
-        ["1", "Variables (7)", "las del cuadro anterior, con *Set value*"],
-        ["2", "Qlik Cloud Services - Raw API Request", "método `GET`, ruta `v1/items`, parámetros de consulta `resourceType=app`, `resourceSubType=dataflow-prep`, `name={ $.p_dataflow }`, `sort=+name`, `limit=100`. Ponle nombre `buscarDataflow`"],
-        ["3", "Condition", "`{ $.buscarDataflow.data[0].name }` igual a `{ $.p_dataflow }`. Si no: Output «No hay un Data Flow llamado … revisa p_dataflow» y termina"],
-        ["4", "Variable `DataflowApp`", "`{ $.buscarDataflow.data[0].resourceId }`"],
-        ["5", "Qlik Cloud Services - Get Load Script", "app: `{ $.DataflowApp }`. Nómbralo `GetLoadScript`"],
-        ["6", "Variable `Archivos`", "`{implode: {regexparseall: { $.GetLoadScript.qScript }, 'INTO \\[(lib:.*?)\\]'}, '|'}`"],
-        ["7", "Variable `HayArchivos`", "`{if: { $.Archivos } = '', 'no', 'si'}`"],
-        ["8", "Condition", "`{ $.HayArchivos }` igual a `si`. Si no: Output «El Data Flow no escribe archivos» y termina"],
-        ["9", "Qlik Cloud Services - Do Reload", "app: `{ $.DataflowApp }`. Nómbralo `DoReloadDataflow`"],
-        ["10", "Condition", "`{ $.DoReloadDataflow.status }` igual a `SUCCEEDED`. Si no: Output «Falló la recarga del Data Flow» y termina"],
-        ["11", "Variable `Script`", "pega el **script del anexo**, tal cual"],
-        ["12", "Qlik Cloud Services - Set Load Script", "app: `{ $.p_app }`, script: `{ $.Script }`"],
-        ["13", "Qlik Cloud Services - Do Reload", "app: `{ $.p_app }`. Nómbralo `DoReload`"],
-        ["14", "Condition + Output", "`{ $.DoReload.status }` igual a `SUCCEEDED`; el Output dice qué se cargó. Si no: Output «Falló la escritura en Impala, revisa el registro de la app»"]],
-        [0.8, 5.2, 10])
-    aviso("Medido en Automate:", "`regexparseall` falla si el grupo de captura contiene `lib://` o `[^\\]]`; por eso se usa "
-          "`\\[(lib:.*?)\\]`. Y no hay bloque de error: las ramas «no» terminan en un Output con el mensaje.")
-    callout("Medido:", "esta lista de bloques es la de la plantilla probada en el tenant, con la conexión y la ruta del "
-            "resumen pasadas como las variables `p_connection` y `p_summary` dentro del script. Con ellas, la "
-            "automatización terminó sin avisos, las dos tablas quedaron con 20 000 y 10 filas (`estado = ok`) y el "
-            "resumen se guardó en la ruta de `p_summary`.")
-    head("4.3 El script", 3)
-    para("Está en el **Anexo**. Pégalo entero en la variable `Script` y no lo toques: lo único que lleva son "
-         "marcas `{ $.p_... }` y `{ $.Archivos }` que Automate sustituye en cada ejecución.")
-    callout("Prefijo `emu_`:", "el script solo permite crear tablas que empiecen por `emu_`. Si necesitas otro prefijo, "
-            "cambia las dos apariciones de `'emu_'` y el número `4` (su longitud) en el anexo. Es una protección: no la "
-            "quites sin pensar.")
+         "Automate le escribe el script en cada ejecución.")
+    head("Paso 4. Importar la automatización", 2)
+    para("Junto a esta guía va el archivo `Automatizacion_DataFlow_a_Impala.json`. Ya trae todos los bloques y el "
+         "script: no hay que construir nada.")
+    bullets(["En **Qlik Automate**, crea una automatización nueva (en blanco).",
+             ("Haz **clic derecho** en el lienzo vacío y elige la opción de **importar / cargar el espacio de trabajo** "
+             "(la que complementa a *Download workspace*, que es la de exportar). Selecciona el archivo `.json`."),
+             "Aparece la automatización completa. Ponle un nombre, por ejemplo `emu_poc_ventas_a_impala`."],
+            "List Number")
+    aviso("Sin medir:", "el archivo se creó con el mismo formato con el que la API crea automatizaciones y la "
+          "automatización resultante se ejecutó en el tenant, pero la **importación desde el editor** no se probó. "
+          "Qlik documenta que se importa y exporta con clic derecho en el lienzo. Si no te deja importar, usa el "
+          "Anexo A para montarla a mano.")
+    head("Paso 5. Elegir el Data Flow y la app (en listas)", 2)
+    para("Hay cuatro bloques con una lista desplegable. **Eliges de la lista; no escribes nombres ni ids.**")
+    table(["Bloque", "Qué eliges"], [
+        ["**Get Load Script**", "tu **Data Flow**"],
+        ["**Do Reload** (el primero, `DoReloadDataflow`)", "el **mismo Data Flow**"],
+        ["**Set Load Script**", "la **app escritora** del paso 3"],
+        ["**Do Reload** (el segundo, `DoReload`)", "la **misma app escritora**"]], [7, 9])
+    callout("Regla simple:", "el Data Flow se elige en los dos primeros bloques y la app, en los dos últimos. "
+            "Siempre el mismo en cada pareja. Para usar otro flujo, cambia solo esas dos listas.")
+    head("Paso 6. Rellenar las variables", 2)
+    para("Están al principio de la automatización. Son las únicas cosas que escribes:")
+    table(["Variable", "Qué poner", "Ejemplo"], [
+        ["`p_mode`", "qué hacer con la tabla: `replace` (borrar y volver a cargar), `append` (añadir), `truncate` (vaciar y cargar) o `create` (solo si está vacía)", "`replace`"],
+        ["`p_database`", "base de Impala donde se crean las tablas", "`default`"],
+        ["`p_tables`", "normalmente vacío. Solo si quieres otro nombre para una tabla: `archivo=tabla`", "(vacío)"],
+        ["`p_connection`", "tu conexión Impala, como `Espacio:NombreConexion`", "`Espacio:Conexion_Impala`"],
+        ["`p_summary`", "dónde guardar el CSV de resumen (misma conexión `DataFiles`; el archivo empieza por `emu_`)", "`lib://Espacio:DataFiles/emu_resumen_impala.csv`"]],
+        [3, 8.4, 4.6])
+    callout("Medido:", "esta versión (sin búsqueda por nombre, con el flujo y la app elegidos y con `p_connection` y "
+            "`p_summary` como variables) se ejecutó en el tenant con el Data Flow y la app de la prueba: terminó sin "
+            "avisos, las dos tablas quedaron con 20 000 y 10 filas (`estado = ok`) y el resumen se guardó en la ruta de "
+            "`p_summary`.")
+    callout("Prefijo `emu_`:", "el script solo permite crear tablas que empiecen por `emu_`, y el resumen también debe "
+            "empezar por `emu_`. Si necesitas otro prefijo, es un ajuste técnico del script (Anexo B): pídelo a quien "
+            "mantiene la herramienta.")
     head("Paso 5. Ejecutar y leer el resumen", 2)
     bullets(["Pulsa **Run** (o programa la automatización). En la prueba, el run completo con dos destinos tardó **44,1 s**.",
              "Abre el CSV de resumen que indica `p_summary`. Una fila por archivo:"])
@@ -328,7 +312,7 @@ def contenido() -> None:
          "DESCRIBE default.emu_poc_detalle;")
     para("En la prueba el recuento fue 20 000 y la suma de `monto` coincidió con la calculada aparte sobre el CSV.")
     head("Cambiar el comportamiento", 2)
-    para("Solo cambias variables de la automatización y vuelves a pulsar Run:")
+    para("Cambias variables (o la lista de un bloque) y vuelves a pulsar Run:")
     table(["Variable", "Valores", "Efecto"], [
         ["`p_mode`", "`replace`", "borra la tabla y la crea de nuevo; repetir no duplica filas"],
         ["`p_mode`", "`append`", "crea si no existe y añade filas; falla si el archivo trae columnas nuevas"],
@@ -336,7 +320,7 @@ def contenido() -> None:
         ["`p_mode`", "`create`", "crea si no existe; si la tabla ya tiene filas, falla **antes** de insertar"],
         ["`p_database`", "otra base existente", "esquema destino"],
         ["`p_tables`", "`emu_poc_detalle=emu_detalle_v2`", "renombra la tabla de un archivo (clave: nombre del archivo sin extensión); varios con `|`"],
-        ["`p_dataflow`", "otro nombre", "apunta la automatización a otro Data Flow"]], [3, 5.4, 7.6])
+        ["listas de los bloques", "otro Data Flow u otra app", "apunta la automatización a otro flujo (cambia los dos bloques de cada pareja)"]], [3, 5.4, 7.6])
 
     head("4. Qué se midió")
     table(["Prueba", "Resultado"], [
@@ -358,7 +342,7 @@ def contenido() -> None:
     bullets(["**Sin `merge`.** No actualiza filas existentes.",
              "**`append` con columnas nuevas falla.** Usa `replace`.",
              "**Volumen:** se inserta con `INSERT ... VALUES`. Medido: 20 000 filas en 19 s. Para millones de filas no sirve.",
-             "**El nombre del Data Flow debe coincidir exactamente** y ser único: se busca por nombre.",
+             "**Elige el mismo Data Flow en sus dos bloques** (y la misma app en los suyos): si no, recarga uno y lee el script de otro.",
              "**Emojis fuera del plano básico** llegan como dos caracteres `\ufffd`; es un límite de la carga de Qlik.",
              "**Espacios al inicio o al final** de un texto se pierden al cargar; es un límite de Qlik.",
              "**Rutas con comilla simple** y campos con `]` en el nombre no se admiten.",
@@ -366,7 +350,6 @@ def contenido() -> None:
              "**Una ejecución a la vez** de la misma automatización: la app escritora es compartida."])
     head("6. Si algo falla")
     table(["Qué ves", "Qué hacer"], [
-        ["«No hay un Data Flow llamado …»", "`p_dataflow` no coincide exactamente con el nombre."],
         ["«no escribe archivos»", "El flujo no tiene destinos a DataFiles. Añade al menos uno."],
         ["«Falló la recarga del Data Flow»", "Abre el flujo y revisa su registro de recarga. No se escribe nada en Impala."],
         ["«Falló la escritura en Impala»", "Abre el registro de recarga de la app escritora: las líneas que empiezan por `dfemu:` dicen qué archivo y por qué."],
@@ -375,9 +358,27 @@ def contenido() -> None:
         ["«dos archivos van a la tabla …»", "Dos archivos acaban con el mismo nombre normalizado. Renombra uno con `p_tables`."],
         ["«ya tiene N filas y create no inserta»", "Es lo esperado en modo `create`. Usa `replace`, `append` o `truncate`."],
         ["Error de red o `GENERIC ABORTED` / `RELOADS-010`", "Son fallos transitorios del tenant: repite la ejecución."]], [5.6, 10.4])
-    head("Anexo. Script de la variable Script")
-    para("Pégalo entero en la variable `Script` del bloque 11 y no lo cambies. Sale de la plantilla probada; las marcas "
-         "`{ $.p_... }` y `{ $.Archivos }` las sustituye Automate.")
+    head("Anexo A. Montarla a mano (solo si no puedes importar)")
+    para("Son los bloques de la automatización entregada, en orden. Los nombres de los bloques importan: las fórmulas "
+         "se refieren a ellos.")
+    table(["#", "Bloque de Automate", "Configuración"], [
+        ["1", "Variables (5)", "`p_mode`, `p_database`, `p_tables`, `p_connection`, `p_summary`, con *Set value*"],
+        ["2", "Qlik Cloud Services - Get Load Script", "elige tu Data Flow. Nómbralo `GetLoadScript`"],
+        ["3", "Variable `Archivos`", "`{implode: {regexparseall: { $.GetLoadScript.qScript }, 'INTO \\[(lib:.*?)\\]'}, '|'}`"],
+        ["4", "Variable `HayArchivos`", "`{if: { $.Archivos } = '', 'no', 'si'}`"],
+        ["5", "Condition", "`{ $.HayArchivos }` igual a `si`. Si no: Output «El Data Flow no escribe archivos» y termina"],
+        ["6", "Qlik Cloud Services - Do Reload", "elige el **mismo** Data Flow. Nómbralo `DoReloadDataflow`"],
+        ["7", "Condition", "`{ $.DoReloadDataflow.status }` igual a `SUCCEEDED`. Si no: Output «Falló la recarga del Data Flow» y termina"],
+        ["8", "Variable `Script`", "pega el **script del Anexo B**, tal cual"],
+        ["9", "Qlik Cloud Services - Set Load Script", "elige tu app escritora; script: `{ $.Script }`"],
+        ["10", "Qlik Cloud Services - Do Reload", "elige la **misma** app. Nómbralo `DoReload`"],
+        ["11", "Condition + Output", "`{ $.DoReload.status }` igual a `SUCCEEDED`; el Output dice qué se cargó. Si no: Output «Falló la escritura en Impala, revisa el registro de la app»"]],
+        [0.8, 5.2, 10])
+    aviso("Medido en Automate:", "`regexparseall` falla si el grupo de captura contiene `lib://` o `[^\\]]`; por eso se usa "
+          "`\\[(lib:.*?)\\]`. Y no hay bloque de error: las ramas «no» terminan en un Output con el mensaje.")
+    head("Anexo B. Script de la variable Script")
+    para("Va dentro del archivo importado; solo se pega a mano en el Anexo A. No lo cambies: las marcas "
+         "`{ $.p_... }` y `{ $.Archivos }` las sustituye Automate en cada ejecución.")
     code(SCRIPT, size=7.5)
 
 
@@ -390,6 +391,8 @@ def main() -> int:
     contenido()
     pie()
     doc.save(a.destino)
+    json_destino = a.destino.parent / "Automatizacion_DataFlow_a_Impala.json"
+    automatizacion_simple.main(["--json", str(json_destino)])
     print(f"guia escrita: {a.destino.name}")
     return 0
 
