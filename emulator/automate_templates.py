@@ -16,8 +16,6 @@ en la automatización se rechazan, y `table` se valida con la misma guarda de pr
 resto de escrituras.
 """
 
-import itertools
-import json
 import re
 import uuid
 from copy import deepcopy
@@ -55,6 +53,7 @@ MODO_CONTINUAR = "Start reload and continue"
 
 MARCA_TABLA = "emu_plantilla_tabla"
 MARCA_FUENTE = "lib://plantilla/fuente.csv"
+MARCA_DATAFLOW = "emu_plantilla_dataflow"
 _TABLA = re.compile(r"[A-Za-z0-9_]+")
 _HUECO = re.compile(r"\{\{(\w+)\}\}")
 _CLAVE = re.compile(r"[A-Za-z0-9_]+")
@@ -91,8 +90,8 @@ def output(ref: str, nombre: str = "output") -> Bloque:
                    settings=[{"id": "display_mode", "type": "select", "value": "add"}])
 
 
-def variable(nombre: str, valor: str) -> Bloque:
-    return _bloque("VariableBlock", nombre, nombre, variableGuid=_id(),
+def variable(nombre: str, valor: str, comentario: str | None = None) -> Bloque:
+    return _bloque("VariableBlock", nombre, nombre, variableGuid=_id(), comment=comentario,
                    operations=[{"id": "set_value", "key": OP_SET_VALUE,
                                 "name": "Set value of { variable }", "value": valor}])
 
@@ -123,31 +122,41 @@ def do_reload(app_ref: str, wait: bool = True, nombre: str = "DoReload") -> Bloq
                            {"id": ENTRADA_RELOAD_PARCIAL, "type": "select", "value": None}])
 
 
-def si_recarga_ok(nombre_recarga: str) -> Bloque:
+def condicion(nombre: str, entrada1: str, operador: str, entrada2: str, mensaje_no: str = "") -> Bloque:
+    """Bloque `Condition`: la cadena sigue por la rama `sí`; la rama `no` es vacía o, con `mensaje_no`, un Output."""
+    bloque = _bloque("IfElseBlock", nombre, "Condition",
+                     inputs=[{"id": "conditions", "type": "custom", "structure": {},
+                              "value": {"mode": "all", "conditions": [
+                                  {"input1": entrada1, "operator": operador, "input2": entrada2}]}}],
+                     collapsed=[{"isCollapsed": False, "name": n} for n in ("both", "yes", "no")])
+    if mensaje_no:
+        bloque["rama_no"] = [output(mensaje_no, nombre=f"aviso_{nombre}")]
+    return bloque
+
+
+def si_recarga_ok(nombre_recarga: str, mensaje: str = "") -> Bloque:
     """Condición que deja seguir la cadena solo si la recarga terminó `SUCCEEDED`.
 
     Medido: `Throw Error On Failed Reload` (con `Yes`, `yes`, `true`, `True`) no detiene el run, así que
-    el corte se hace con una rama: la rama `no` queda vacía y el run termina sin ejecutar el resto.
+    el corte se hace con una rama: la rama `no` queda vacía (o con un Output con `mensaje`) y el run termina
+    sin ejecutar el resto.
     """
-    return _bloque("IfElseBlock", f"si_{nombre_recarga}", "Condition",
-                   inputs=[{"id": "conditions", "type": "custom", "structure": {},
-                            "value": {"mode": "all", "conditions": [
-                                {"input1": f"{{ $.{nombre_recarga}.status }}", "operator": "=",
-                                 "input2": "SUCCEEDED"}]}}],
-                   collapsed=[{"isCollapsed": False, "name": n} for n in ("both", "yes", "no")])
+    return condicion(f"si_{nombre_recarga}", f"{{ $.{nombre_recarga}.status }}", "=", "SUCCEEDED", mensaje)
 
 
-def raw_api(metodo: str, ruta: str, cuerpo: str = "") -> Bloque:
+def raw_api(metodo: str, ruta: str, cuerpo: str = "", nombre: str = "rawAPIRequest",
+            query: dict[str, str] | None = None) -> Bloque:
     if metodo not in HTTP_METODOS:
         raise ValueError(f"método HTTP no admitido: {metodo} (usa {', '.join(HTTP_METODOS)})")
-    return _bloque("EndpointBlock", "rawAPIRequest", "Qlik Cloud Services - Raw API Request",
+    return _bloque("EndpointBlock", nombre, "Qlik Cloud Services - Raw API Request",
                    endpoint_guid=ENDPOINT_RAW, datasourcetype_guid=CONECTOR, endpoint_role="create",
                    inputs=[{"id": ENTRADA_RAW_RUTA, "type": "string", "value": ruta},
                            {"id": ENTRADA_RAW_METODO, "type": "select", "value": HTTP_OPCIONES.get(metodo, metodo),
                             "displayValue": metodo},
                            {"id": ENTRADA_RAW_CUERPO, "type": "object",
                             "mode": "raw" if cuerpo else "keyValue", "value": cuerpo or []},
-                           {"id": ENTRADA_RAW_QUERY, "type": "object", "mode": "keyValue", "value": []}])
+                           {"id": ENTRADA_RAW_QUERY, "type": "object", "mode": "keyValue",
+                            "value": [{"key": k, "value": v} for k, v in (query or {}).items()]}])
 
 
 def custom_code(js: str, entradas: dict[str, str]) -> Bloque:
@@ -162,24 +171,34 @@ def custom_code(js: str, entradas: dict[str, str]) -> Bloque:
 def build_workspace(steps: list[dict[str, Any]]) -> dict[str, Any]:
     """Encadena `start` → pasos → `stop` con ids nuevos y declara las variables de los bloques."""
     bloques = [start(), *(dict(s) for s in steps), stop()]
+    ramas: dict[int, list[Bloque]] = {}
     for i, b in enumerate(bloques):
         b["id"] = _id()
         b["x"] = 0
         b["y"] = 120 * i
-    for anterior, siguiente in itertools.pairwise(bloques):
+        ramas[i] = [dict(r) for r in b.pop("rama_no", [])]
+    for i, anterior in enumerate(bloques[:-1]):
+        siguiente = bloques[i + 1]
         if anterior["type"] == "IfElseBlock":
             anterior["childId"] = None
             anterior["childTrueId"] = siguiente["id"]
-            anterior["childFalseId"] = None
+            rama = ramas[i]
+            for k, r in enumerate(rama):
+                r["id"] = _id()
+                r["x"] = 320
+                r["y"] = anterior["y"] + 120 * (k + 1)
+                r["childId"] = rama[k + 1]["id"] if k + 1 < len(rama) else None
+            anterior["childFalseId"] = rama[0]["id"] if rama else None
         else:
             anterior["childId"] = siguiente["id"]
+    extras = [r for rama in ramas.values() for r in rama]
     variables: list[dict[str, str]] = []
     vistos: set[str] = set()
-    for b in bloques:
+    for b in [*bloques, *extras]:
         if b["type"] == "VariableBlock" and b["variableGuid"] not in vistos:
             vistos.add(b["variableGuid"])
             variables.append({"guid": b["variableGuid"], "name": b["name"], "type": "string"})
-    return {"blocks": bloques, "variables": variables}
+    return {"blocks": [*bloques, *extras], "variables": variables}
 
 
 def _valida_valor(clave: str, valor: object) -> str:
@@ -188,16 +207,33 @@ def _valida_valor(clave: str, valor: object) -> str:
     if clave == "app" and not valid_id(valor):
         raise ValueError("`app` debe ser un id de aplicación")
     base = re.sub(r"_\d+$", "", clave)
+    prefijos = policy.load().prefixes
+    if base == "dataflow":
+        if not re.fullmatch(r"[^'\[\]$;{}|=\r\n]{1,200}", valor):
+            raise ValueError("el nombre del Data Flow tiene caracteres no admitidos (comillas, corchetes, `$`, `;`, `{}`, `|`, `=`)")
+        if not valor.startswith(prefijos):
+            raise SafetyError(f"el Data Flow `{valor}` no lleva un prefijo permitido ({', '.join(prefijos)}): "
+                              "la automatización recarga ese flujo")
+    if base == "tables":
+        for par in valor.split("|"):
+            tabla = par.partition("=")[2].strip()
+            if tabla and not tabla.startswith(prefijos):
+                raise SafetyError(f"la tabla `{tabla}` no lleva un prefijo permitido ({', '.join(prefijos)})")
+        impala.serializa_tablas(valor)
+    if base == "summary":
+        impala.check_target(valor)
+        if not valor.lower().endswith(".csv"):
+            raise ValueError("el resumen debe ser un archivo .csv")
     if base == "mode" and valor not in impala.MODES:
         raise ValueError(f"modo no válido: {valor} (usa {', '.join(impala.MODES)})")
     if base == "database":
         impala.check_database(valor)
     if base == "source":
         impala.check_source(valor)
-    if base not in {"app", "mode", "database", "source", "table"} and not re.fullmatch(r"[\w.:/-]*", valor):
+    if base not in {"app", "mode", "database", "source", "table", "dataflow", "tables", "summary"} \
+            and not re.fullmatch(r"[\w.:/-]*", valor):
         raise ValueError(f"el parámetro `{clave}` solo admite letras, dígitos y . : / - _")
     if base == "table":
-        prefijos = policy.load().prefixes
         if not valor.startswith(prefijos):
             raise SafetyError(f"la tabla `{valor}` no lleva un prefijo permitido ({', '.join(prefijos)})")
         if not _TABLA.fullmatch(valor):
@@ -279,82 +315,88 @@ def impala_writer(params: dict[str, str]) -> list[Bloque]:
     faltan = sorted({"app", "source", "table"} - set(params))
     if faltan:
         raise ValueError(f"faltan parámetros: {', '.join(faltan)}")
-    base = impala.writer_script(connection, MARCA_TABLA, MARCA_FUENTE, mode=mode, table_var=True)
+    base = impala.writer_script(connection, MARCA_TABLA, MARCA_FUENTE, mode=mode)
     marca_tabla = f"SET vTable = '{MARCA_TABLA}';"
-    if base.count(marca_tabla) != 1 or base.count(f"[{MARCA_FUENTE}]") != 1:
+    marca_fuente = f"SET vFile = '{MARCA_FUENTE}';"
+    if base.count(marca_tabla) != 1 or base.count(marca_fuente) != 1:
         raise ValueError("el script de Impala no tiene las marcas de tabla y fuente esperadas")
-    script = base.replace(marca_tabla, "SET vTable = '{{table}}';").replace(f"[{MARCA_FUENTE}]", "[{{source}}]")
+    script = base.replace(marca_tabla, "SET vTable = '{{table}}';").replace(marca_fuente, "SET vFile = '{{source}}';")
     return script_reload({"app": params["app"], "source": params["source"], "table": params["table"]}, script)
 
 
-def _destinos(params: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
-    """Destinos de `dataflow_to_impala`: `targets` (JSON, varios) o `table`/`source` sueltos (uno, sin sufijo)."""
-    if "targets" in params:
-        try:
-            lista = json.loads(params["targets"])
-        except ValueError as e:
-            raise ValueError(f"`targets` debe ser JSON: {e}") from None
-        if not isinstance(lista, list) or not lista or not all(isinstance(d, dict) for d in lista):
-            raise ValueError("`targets` debe ser una lista no vacía de {table, source, mode?, database?}")
-        destinos = []
-        for i, d in enumerate(lista, 1):
-            if set(d) - {"table", "source", "mode", "database"} or not {"table", "source"} <= set(d):
-                raise ValueError("cada destino acepta table, source, mode y database (table y source son obligatorios)")
-            destinos.append((f"_{i}", {k: str(v) for k, v in d.items()}))
-        return destinos
-    return [("", {k: params[k] for k in ("table", "source", "mode", "database") if k in params})]
+_CONSULTA_DATAFLOW = "v1/items"
+_ARCHIVOS = "{implode: {regexparseall: { $.GetLoadScript.qScript }, 'INTO \\[(lib:.*?)\\]'}, '|'}"
+_AYUDAS = {
+    "dataflow": "Nombre exacto del Data Flow",
+    "mode": "replace, append, truncate o create",
+    "database": "Base de Impala que ya existe",
+    "tables": "Opcional: archivo=tabla|...; vacío = automático",
+    "app": "No tocar: app que escribe en Impala",
+    "summary": "No tocar: CSV con el resumen",
+}
+_P_SUSTITUCION = re.compile(r"\{\s*\$\.p_(\w+)\s*\}")
+
+
+def _marca(script: str, antes: str, despues: str) -> str:
+    if script.count(antes) != 1:
+        raise ValueError("el script de Impala no tiene las marcas esperadas")
+    return script.replace(antes, despues)
 
 
 def dataflow_to_impala(params: dict[str, str]) -> list[Bloque]:
-    """Data Flow -> archivo(s) -> tabla(s) de Impala, todo desde una automatización configurable.
+    """Data Flow -> archivos que escribe -> tablas de Impala, todo desde una automatización configurable.
 
-    Recarga el Data Flow (`dataflow_app`), reescribe el script de la app auxiliar `app` con un escritor de Impala
-    por destino y la recarga. Un destino = `table`, `source` (archivo `lib://` que escribe el Data Flow), `mode`
-    (`create`, `replace`, `truncate`, `append`; la tabla se crea si no existe en todos) y `database` (esquema,
-    `default` por omisión). Varios destinos: `targets` = JSON `[{"table":..,"source":..,"mode":..,"database":..}]`;
-    las variables quedan numeradas (`table_1`, `mode_2`, ...) y `set_params` cambia cada una. La conexión se
-    fija al crear la plantilla.
+    Busca el Data Flow por nombre (`dataflow`) en cada ejecución, lee su script para saber qué archivos escribe,
+    lo recarga, reescribe el script de la app escritora (`app`) con el escritor genérico de
+    `impala.pipeline_writer_script` y la recarga. Parámetros: `app`, `dataflow`, `connection` (se fija en el
+    script), `summary` (CSV con el resumen por archivo) y, opcionales, `mode` (`replace`), `database` (`default`) y
+    `tables` (`archivo=tabla|...`). `set_params` cambia `dataflow`, `mode`, `database` y `tables`.
     """
     params = dict(params)
     connection = params.pop("connection", "")
-    resto = set(params) - {"app", "dataflow_app", "table", "source", "mode", "database", "targets"}
-    if resto:
-        raise ValueError("parámetros admitidos: app, dataflow_app, connection, targets o table/source/mode/database")
-    faltan = sorted({"app", "dataflow_app"} - set(params))
-    if faltan or ("targets" in params) == ("table" in params or "source" in params):
-        raise ValueError("faltan parámetros: `app`, `dataflow_app` y los destinos (`targets` o `table` + `source`)")
-    if not valid_id(params["dataflow_app"]):
-        raise ValueError("`dataflow_app` debe ser un id de aplicación")
-    huecos = {"app": params["app"]}
-    partes: list[str] = []
-    for sufijo, d in _destinos(params):
-        if not {"table", "source"} <= set(d):
-            raise ValueError("faltan `table` y `source`")
-        mode = d.get("mode", "append")
-        db = d.get("database", "default")
-        if mode not in impala.MODES:
-            raise ValueError(f"modo no válido: {mode} (usa {', '.join(impala.MODES)})")
-        base = impala.writer_script(connection, MARCA_TABLA, MARCA_FUENTE, mode=mode, database=db,
-                                    table_var=True, mode_var=True, database_var=True,
-                                    label=f"dfemu{sufijo}" if sufijo else "dfemu")
-        cambios = {f"SET vTable = '{MARCA_TABLA}';": f"SET vTable = '{{{{table{sufijo}}}}}';",
-                   f"SET vMode = '{mode}';": f"SET vMode = '{{{{mode{sufijo}}}}}';",
-                   f"SET vDb = '{db}';": f"SET vDb = '{{{{database{sufijo}}}}}';",
-                   f"[{MARCA_FUENTE}]": f"[{{{{source{sufijo}}}}}]"}
-        for antes, despues in cambios.items():
-            if base.count(antes) != 1:
-                raise ValueError("el script de Impala no tiene las marcas esperadas")
-            base = base.replace(antes, despues)
-        partes.append(base)
-        huecos |= {f"table{sufijo}": d["table"], f"source{sufijo}": d["source"], f"mode{sufijo}": mode,
-                   f"database{sufijo}": db}
-    script = "\n".join(partes)
-    pasos = script_reload(huecos, script)
-    # la recarga del Data Flow va antes de reescribir y recargar el script del escritor
-    return [*_variables_p({"dataflow_app": params["dataflow_app"]}), *pasos[:-3],
-            do_reload("{ $.p_dataflow_app }", wait=True).copy() | {"name": "DoReloadDataflow"},
-            si_recarga_ok("DoReloadDataflow"),
-            *pasos[-3:]]
+    if set(params) - {"app", "dataflow", "summary", "mode", "database", "tables"}:
+        raise ValueError("parámetros admitidos: app, dataflow, connection, summary y, opcionales, mode, database, tables")
+    faltan = sorted({"app", "dataflow", "summary"} - set(params))
+    if faltan:
+        raise ValueError(f"faltan parámetros: {', '.join(faltan)}")
+    valores = {"mode": "replace", "database": "default", "tables": ""} | params
+    for k, v in valores.items():
+        _valida_valor(k, v)
+    base = impala.pipeline_writer_script(connection, MARCA_FUENTE, valores["summary"], mode=valores["mode"],
+                                         database=valores["database"], tables="", dataflow=MARCA_DATAFLOW)
+    script = _marca(base, f"SET vFiles = '{MARCA_FUENTE}';", "SET vFiles = '{ $.Archivos }';")
+    script = _marca(script, f"SET vMode = '{valores['mode']}';", "SET vMode = '{ $.p_mode }';")
+    script = _marca(script, f"SET vDb = '{valores['database']}';", "SET vDb = '{ $.p_database }';")
+    script = _marca(script, "SET vTables = '';", "SET vTables = '{ $.p_tables }';")
+    script = _marca(script, f"SET vDataflow = '{MARCA_DATAFLOW}';", "SET vDataflow = '{ $.p_dataflow }';")
+    ejemplo = _P_SUSTITUCION.sub(lambda m: valores[m.group(1)], script).replace("{ $.Archivos }", MARCA_FUENTE)
+    policy.check_sql(ejemplo)
+    buscar = raw_api("GET", _CONSULTA_DATAFLOW, nombre="buscarDataflow",
+                     query={"resourceType": "app", "resourceSubType": "dataflow-prep", "name": "{ $.p_dataflow }",
+                            "sort": "+name", "limit": "100"})
+    return [
+        *(variable(f"p_{k}", valores[k], _AYUDAS[k]) for k in ("dataflow", "mode", "database", "tables", "app", "summary")),
+        buscar,
+        condicion("si_dataflow", "{ $.buscarDataflow.data[0].name }", "=", "{ $.p_dataflow }",
+                  "No hay un Data Flow llamado «{ $.p_dataflow }» (el nombre debe coincidir exactamente). "
+                  "Revisa p_dataflow."),
+        variable("DataflowApp", "{ $.buscarDataflow.data[0].resourceId }"),
+        get_load_script("{ $.DataflowApp }"),
+        variable("Archivos", _ARCHIVOS),
+        variable("HayArchivos", "{if: { $.Archivos } = '', 'no', 'si'}"),
+        condicion("si_archivos", "{ $.HayArchivos }", "=", "si",
+                  "El Data Flow { $.p_dataflow } no escribe archivos: añade un destino CSV, Parquet o QVD."),
+        do_reload("{ $.DataflowApp }", nombre="DoReloadDataflow"),
+        si_recarga_ok("DoReloadDataflow",
+                      "Falló la recarga del Data Flow { $.p_dataflow }: no se escribe nada en Impala."),
+        variable("Script", script),
+        set_load_script("{ $.p_app }", "{ $.Script }"),
+        do_reload("{ $.p_app }", nombre="DoReload"),
+        si_recarga_ok("DoReload", "Falló la escritura en Impala. Abre el registro de recarga de la app escritora: "
+                                  "las líneas dfemu: dicen qué archivo y por qué."),
+        output("Listo: { $.Archivos } → Impala `{ $.p_database }` (modo { $.p_mode }). Estado: { $.DoReload.status }. "
+               "Resumen por archivo (filas, tipos y segundos): { $.p_summary }"),
+    ]
 
 
 def recargas(app_ids: list[str]) -> list[Bloque]:

@@ -39,6 +39,7 @@ _MARCA_VTABLE = re.compile(r"(?m)^\s*//\s*dfemu:guard-table vTable\s*$")
 _GUARDA_VTABLE = re.compile(r"(?i)\bIF\s+Left\s*\(\s*'\$\(vTable\)'\s*,\s*(\d+)\s*\)\s*<>\s*'([^']*)'\s+THEN\b")
 _ASIGNA_VTABLE = re.compile(r"(?i)\b(?:SET|LET)\s+vTable\b[^;]*;")
 _ASIGNA_LITERAL = re.compile(r"(?i)(?:SET|LET)\s+vTable\s*=\s*'([^'$]*)'\s*;")
+_ASIGNA_PREFIJADA = re.compile(r"(?i)LET\s+vTable\s*=\s*'([^'$]*)'\s*&[^;$]*;")
 _SIN_GUARDA = ("tabla por variable sin la guarda de dfemu: hacen falta el marcador `// dfemu:guard-table vTable`, "
                "`IF Left('$(vTable)', N) <> 'prefijo' THEN` y `SET vTable = 'prefijo…';`")
 
@@ -151,9 +152,10 @@ def _guardia_vtable(script: str, codigo: str, pol: Policy) -> None:
     if not asignaciones:
         raise SafetyError(_SIN_GUARDA)
     for asignacion in asignaciones:
-        literal = _ASIGNA_LITERAL.fullmatch(asignacion)
+        literal = _ASIGNA_LITERAL.fullmatch(asignacion) or _ASIGNA_PREFIJADA.fullmatch(asignacion)
         if literal is None or not literal.group(1).startswith(pol.prefixes):
-            raise SafetyError("vTable solo puede asignarse con un literal que lleve un prefijo permitido")
+            raise SafetyError("vTable solo puede asignarse con un literal, o con '<prefijo>' & expresión sin `$`, "
+                              "que lleve un prefijo permitido")
     resto = _VTABLE.sub("", _ASIGNA_VTABLE.sub("", _GUARDA_VTABLE.sub("", codigo)))
     if re.search(r"(?i)\bvTable\b", resto):
         raise SafetyError("vTable se usa de una forma que dfemu no puede comprobar")

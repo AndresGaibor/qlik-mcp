@@ -156,7 +156,7 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_knowledge_add` | local | Guarda un error, receta, hallazgo o preferencia propios (local, sin tenant). |
 | `dfemu_knowledge_promote` | local | Pasa entradas útiles a la skill qlik-aprendido, redactadas (revisar el diff antes de commitear). |
 | `dfemu_knowledge_search` | local | Busca en el conocimiento propio y en la skill promovida. |
-| `dfemu_pipeline_create` | write | Data Flow -> Impala sin esquema: detecta los archivos que escribe el flujo, propone tablas (modo append/replace/truncate/create) y crea la automatizacion. dry_run muestra el plan. |
+| `dfemu_pipeline_create` | write | Data Flow -> Impala sin esquema: la automatizacion lee en cada ejecucion los archivos que escribe el flujo (CSV, Parquet, QVD), crea una tabla por archivo con los tipos medidos y deja un resumen con tiempos. Modo por defecto replace. dry_run muestra el plan. |
 | `dfemu_processor_definition` | read | Definición del servidor para un processor: configuración inicial y puertos. |
 | `dfemu_processors` | read | Catalogo de processors y que casos tienen medidos. |
 | `dfemu_script_get` | read | Script de Qlik actual de una app emu_. |

@@ -118,7 +118,7 @@ def test_escritor_texto_especial_usa_tabla_protegida():
 
     script = e2e_migracion._script_texto_especial("Espacio:Conexion")
     policy.check_sql(script)
-    assert "`default`.`emu_mig_texto`" in script
+    assert "SET vTable = 'emu_mig_texto';" in script
     assert "texto_src" in script
 
 def test_escritor_esquema_alternativo_permite_tabla_de_campana():

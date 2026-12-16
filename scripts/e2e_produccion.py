@@ -648,11 +648,11 @@ def impala_escritura(t: mcp.Tools, e: Escenario) -> None:
     e.paso("recarga SUCCEEDED", lambda: recarga_ok(t, "emu_prod_impala_writer", 900))
 
     def contar() -> str:
-        r = t.app_eval("emu_prod_impala_writer", "Sum(filas)")
+        r = t.app_eval("emu_prod_impala_writer", "Sum(filas_tabla)")
         exige("2000" in r.replace(",", ""), r)
         return r
 
-    e.paso("Sum(filas) = 2000", contar)
+    e.paso("Sum(filas_tabla) = 2000", contar)
 
     def laboratorio() -> str:
         catalogo = lab("curl -s localhost:25020/catalog?json")
@@ -715,52 +715,6 @@ def auto_impala(t: mcp.Tools, e: Escenario) -> None:
     e.paso("set_params table=ventas -> rechazado sin tocar el tenant", rechazo, reintentar=False)
 
 
-def df_a_impala(t: mcp.Tools, e: Escenario) -> None:
-    """Data Flow -> archivo -> Impala desde una sola automatizacion; el modo se elige con set_params."""
-    ref = conexion_impala(t)
-    tabla = "emu_demo_pipe_trx"
-    app_df = e.paso("app del Data Flow emu_demo_df_trx", lambda: str(t._flow(DF_NOMBRE).app_id))
-    app_w = e.paso("app escritora emu_demo_pipeline_writer", lambda: app_demo(t, "emu_demo_pipeline_writer", "// emu_demo_pipeline_writer"))
-    e.paso("descartar automatizacion previa", lambda: descartar_automatizacion(t, "emu_demo_auto_df_impala"))
-    destinos = json.dumps([{"table": tabla, "source": f"{LIB}/{DF_SALIDA}", "mode": "replace"},
-                           {"table": tabla + "_b", "source": f"{LIB}/{DF_SALIDA}", "mode": "replace", "database": "default"}])
-    texto = e.paso("plantilla dataflow_to_impala (2 destinos)", lambda: t.automation_template(
-        "dataflow_to_impala", "emu_demo_auto_df_impala",
-        {"app": app_w, "dataflow_app": app_df, "connection": ref, "targets": destinos}))
-    auto = id_creado(texto) if texto else ""
-
-    def filas() -> int:
-        r = t.app_eval("emu_demo_pipeline_writer", "Sum(filas)")  # suma de las dos tablas (mismo [dfemu_check])
-        m = re.search(r'"qNum":\s*([0-9.]+)', r)
-        exige(m is not None, f"sin resultado: {r[:200]}")
-        return int(float(m.group(1))) if m else -1
-
-    def ejecutar(modo: str, esperado: int) -> None:
-        def fijar() -> str:
-            return str(t.automation_set_params(auto, {"mode_1": modo, "mode_2": modo}))
-
-        def comprobar() -> str:
-            n = filas()
-            exige(n == esperado, f"{n} filas, se esperaban {esperado}")
-            return f"{n} filas"
-
-        e.paso(f"set_params mode_1/mode_2={modo}", fijar, reintentar=False)
-        e.paso(f"automation_run {modo}", lambda: correr(t, auto), reintentar=False)
-        e.paso(f"{modo}: filas = {esperado}", comprobar, reintentar=False)
-
-    for modo, esperado in (("replace", 20), ("append", 40), ("truncate", 20)):
-        ejecutar(modo, esperado)
-
-    def rechazo() -> str:
-        try:
-            t.automation_set_params(auto, {"mode_2": "upsert"})
-        except Exception as err:  # noqa: BLE001 - se espera ValueError
-            return f"rechazado: {err}"
-        raise AssertionError("mode=upsert fue aceptado")
-
-    e.paso("mode=upsert rechazado", rechazo, reintentar=False)
-
-
 def pipeline(t: mcp.Tools, e: Escenario) -> None:
     """dfemu_pipeline_create: del Data Flow a Impala sin declarar tablas, tipos ni rutas."""
     ref = e.paso("conexion Impala visible", lambda: conexion_impala(t) and "ok")
@@ -776,7 +730,7 @@ def pipeline(t: mcp.Tools, e: Escenario) -> None:
 
     def filas() -> str:
         w = f"{nombre}_app"
-        r = t.app_eval(w, "Sum(filas)")
+        r = t.app_eval(w, "Sum(filas_tabla)")
         m = re.search(r'"qNum":\s*([0-9.]+)', r)
         exige(m is not None and int(float(m.group(1))) == 10, r[:200])
         return "10 filas en emu_demo_df_trx_out"
@@ -884,7 +838,7 @@ ESCENARIOS: dict[str, Callable[[mcp.Tools, Escenario], None]] = {
     "sftp_drive": sftp_drive, "ui_off": ui_off, "diagnostico": diagnostico,
     "archivos": archivos, "script": script, "dataflow": dataflow, "lote": lote,
     "auto_script": auto_script, "auto_dataflow": auto_dataflow, "auto_retarget": auto_retarget, "impala_lectura": impala_lectura,
-    "impala_escritura": impala_escritura, "auto_impala": auto_impala, "df_a_impala": df_a_impala, "pipeline": pipeline}
+    "impala_escritura": impala_escritura, "auto_impala": auto_impala, "pipeline": pipeline}
 
 
 def limpiar(t: mcp.Tools) -> None:

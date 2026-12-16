@@ -58,10 +58,11 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
                                            "script_template": _S}, ["template", "name", "params"]),
                                   "automation_template"),
     "dfemu_pipeline_create": ("write",
-                              ("Data Flow -> Impala sin esquema: detecta los archivos que escribe el flujo, propone tablas "
-                               "(modo append/replace/truncate/create) y crea la automatizacion. dry_run muestra el plan."),
+                              ("Data Flow -> Impala sin esquema: la automatizacion lee en cada ejecucion los archivos que "
+                               "escribe el flujo (CSV, Parquet, QVD), crea una tabla por archivo con los tipos medidos y deja "
+                               "un resumen con tiempos. Modo por defecto replace. dry_run muestra el plan."),
                               _schema({"flow": _S, "tables": {"type": ["string", "object"]},
-                                       "mode": {"type": "string", "enum": ["create", "replace", "append", "truncate"]},
+                                       "mode": {"type": "string", "enum": ["replace", "create", "append", "truncate"]},
                                        "database": _S, "connection": _S, "name": _S, "run": _B, "dry_run": _B},
                                       ["flow"]), "pipeline_create"),
     "dfemu_automation_set_params": ("write",

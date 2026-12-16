@@ -6,6 +6,15 @@ Todo lo que cambia de cara a quien usa el paquete se anota aquí. Formato:
 
 ## [Sin publicar]
 
+### Añadido
+- POC Data Flow → Impala automática (`docs/banco-de-pruebas/10-poc-dataflow-impala.md`, `scripts/poc_dataflow_impala.py`, guía con `scripts/guia_impala.py`): `dfemu_pipeline_create` busca el flujo por nombre y lee en cada ejecución los archivos que escribe (CSV, Parquet, QVD); resumen con tiempos por archivo.
+- `dfemu_flow_build` admite `targets` (varios destinos) y destinos Parquet/QVD en DataFiles.
+
+### Cambiado
+- Escritor de Impala con carga en bloque (≈1 400-2 000 filas/s frente a ≈38), nombres de tabla y columna normalizados, `TIMESTAMP` inferido y modo decidido al ejecutar. `create` falla antes de insertar si la tabla tiene filas. Lote por defecto 2000.
+- `dataflow_to_impala` cambia de parámetros (`dataflow`, `mode`, `database`, `tables`); desaparecen `targets`, `table_n`, `mode_n`, `dataflow_app`. `writer_script` ya no admite `table_var`, `infer_types`, `mode_var` ni `database_var`. `pipeline_create` usa `replace` por omisión y exige política sobre el Data Flow que recarga.
+- La política admite `LET vTable = '<prefijo>' & expresión` con la guarda de prefijo.
+
 ## [1.1.0] - 2026-12-15
 
 ### Añadido

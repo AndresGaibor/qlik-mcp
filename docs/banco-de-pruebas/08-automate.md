@@ -24,8 +24,7 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
 | `impala_lectura` | `SQL SELECT ... LIMIT 1000` desde Impala y `STORE` a Parquet | 1000 filas × 6 columnas |
 | `impala_escritura` | escribir 2000 filas en Impala con INSERT por lotes de 500 | `COUNT(*)` = 2000; la guarda con `CALL` hace fallar la recarga |
 | `auto_impala` | `impala_writer`: Data Flow → archivo → Automate escribe la tabla | run `finished`; `set_params table=ventas` se rechaza sin tocar el tenant |
-| `df_a_impala` | `dataflow_to_impala` con 2 destinos: recarga el Data Flow y escribe dos tablas; `mode_1`/`mode_2` cambian con `set_params` | `replace` 20 filas, `append` 40, `truncate` 20 (suma de las dos tablas) |
-| `pipeline` | `dfemu_pipeline_create`: detecta lo que escribe el Data Flow, propone la tabla y crea la automatización; `dry_run` solo muestra el plan | la automatización recarga el flujo y la tabla queda con las 10 filas |
+| `pipeline` | `dfemu_pipeline_create`: la automatización busca el Data Flow por nombre, lee en cada ejecución los archivos que escribe, lo recarga y escribe una tabla por archivo; `dry_run` solo muestra el plan | la tabla queda con las 10 filas (`Sum(filas_tabla)`). POC con dos destinos (Parquet y CSV): `10-poc-dataflow-impala.md` |
 | `sftp_drive` | LOAD + STORE en SFTP, STORE + LOAD en Drive | 5000 filas por SFTP; 3 de vuelta desde Drive |
 | `ui_off` | sin `DFEMU_MCP_ALLOW_UI`: 74 herramientas, ninguna de interfaz | `pivot` bloqueado con referencia a `07-limitaciones-ui.md`; `ui state` → código 2 |
 | `diagnostico` | automatización rota (app inexistente) | run `failed` con error, debug y diagnóstico |
@@ -47,17 +46,14 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
 - **Do Reload** espera con `run_mode` vacío (valor por defecto «Wait for reload to complete»).
 - **Impala**: plantilla `impala_writer` (`dfemu_impala_script` genera el script de lectura, escritura o borrado);
   la tabla debe llevar el prefijo `emu_`, la guarda del script y `policy.check_sql` lo exigen. El writer carga el
-  archivo con Qlik, inspecciona cada campo con `IsNum`/`Num#`/`Frac` y genera `BIGINT`, `DOUBLE` o `STRING`;
-  conserva como `STRING` los ceros a la izquierda, texto mixto y valores de más de 18 dígitos. Las fechas
-  permanecen `STRING` para no adivinar el locale. `infer_types=False` conserva el modo anterior, todo `STRING`.
-- **Data Flow → Impala configurable**: plantilla `dataflow_to_impala`. El usuario arma el flujo sin pensar en
-  Impala; la automatización lo recarga y escribe lo que salió en una o varias tablas. Un destino:
-  `table`, `source` (archivo `lib://` que escribe el flujo), `mode`, `database` (esquema, `default` por omisión).
-  Varios destinos: `targets` = JSON `[{"table":..,"source":..,"mode":..,"database":..}]`; las variables quedan
-  numeradas (`table_1`, `mode_2`, `database_2`, ...) y `dfemu_automation_set_params` cambia cada una antes de
-  lanzar. Modos: `create` (crea si no existe e inserta), `replace` (borra y crea), `truncate` (crea si no existe,
-  vacía e inserta), `append` (crea si no existe e inserta). Cada destino lleva su propio bloque con tablas internas
-  `dfemu_<n>_*`: medido, reutilizar las del bloque anterior hace fallar la recarga. La tabla debe llevar `emu_`;
+  archivo (csv, txt, parquet o qvd) con Qlik, mide cada campo y genera `BIGINT`, `DOUBLE`, `TIMESTAMP`
+  (`YYYY-MM-DD[ hh:mm:ss]`) o `STRING` (ceros a la izquierda, texto mixto, más de 18 dígitos). Carga en bloque
+  (`Concat` por lote, sin bucle por celda). `infer_types` ya no existe.
+- **Data Flow → Impala configurable**: plantilla `dataflow_to_impala` (detalle y medidas en
+  `10-poc-dataflow-impala.md`). Parámetros: `dataflow` (nombre exacto), `mode` (`replace` por omisión), `database`
+  y `tables` (`archivo=tabla|...`); la lista de archivos se lee del script del flujo en cada ejecución. Modos: `create`
+  (crea si no existe; falla antes de insertar si ya hay filas), `replace`, `truncate`, `append`. Reemplaza a `targets`,
+  `table_n` y `mode_n`. La tabla debe llevar `emu_`;
   el esquema debe existir (no se crea) y solo admite letras, dígitos y `_`. Medido con dos tablas en `default`;
   otro esquema (`poc_ingesta_parquet`) probado el 2026-12-15: 150 filas; esquema inexistente: `FAILED` con
   diagnóstico. Medido: `Do Reload` no falla el run si la recarga termina
@@ -96,6 +92,10 @@ python -m emulator cleanup --apply --keep emu_demo_ --keep emu_e2e_
   las tablas y `/queries?json` los `INSERT`. No se usa `impala-shell`.
 
 ## Estado final del tenant
+
+POC Data Flow → Impala (2026-12-16): quedan como demo `emu_poc_ventas`, `emu_poc_ventas_a_impala` con su app
+`emu_poc_ventas_a_impala_app`, las apps `emu_poc_lote`, `emu_poc_vacio` y `emu_poc_create`, los archivos `emu_poc_*`
+y las tablas `emu_poc_*` de Impala. Se borran con `python scripts/poc_dataflow_impala.py --limpiar --apply`.
 
 Quedan `emu_demo_df_trx` (más `emu_demo_df_trx_out.csv` y `emu_demo_df_trx_param.csv`, y su fuente `emu_prod_trx.csv`:
 no la borres), `emu_demo_pipeline_writer` con `emu_demo_auto_df_impala` (tablas `emu_demo_pipe_trx` y `_b`), `emu_demo_impala_writer`,

@@ -679,8 +679,8 @@ def mig_texto_especial(t: mcp.Tools, e: base.Escenario) -> None:
         base.exige(columns == expected[0], "el esquema de salida no coincide con el CSV")
         base.exige(len(actual) == len(expected) - 1, "el número de filas no coincide")
         differences: list[str] = []
-        # Límites medidos de Qlik (no del escritor): el LOAD recorta espacios de los
-        # extremos y parte un carácter fuera del plano básico en dos U+FFFD.
+        # Límites medidos de Qlik (no del escritor): el LOAD recorta espacios de los extremos (también con
+        # `SET Verbatim = 1`, medido 2026-12) y parte un carácter fuera del plano básico en dos U+FFFD.
         medidos = {(9, "texto"): "emoji \ufffd\ufffd", (11, "texto"): "espacios"}
         for row_num, (expected_row, actual_row) in enumerate(zip(expected[1:], actual, strict=True), start=1):
             for column, expected_value, actual_value in zip(columns, expected_row, actual_row, strict=True):

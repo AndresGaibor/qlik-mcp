@@ -194,6 +194,12 @@ Hechos que cambiaron el diseño (no volver a tropezar):
   credenciales ni el host, y `push` solo cuando el usuario lo pida (en esta sesión está autorizado
   `push origin main`).
 
+## Actualización 2026-12-16: POC Data Flow → Impala
+Escritor de Impala nuevo (carga en bloque, tipos y nombres normalizados, resumen con tiempos), `dataflow_to_impala` con
+detección de archivos en cada ejecución y `flow_build` con varios destinos. Medido: 20 000 filas en ~19 s (1 111 filas/s
+con lote 1 000; lote por defecto 2 000). Detalle y pasos para replicar en `10-poc-dataflow-impala.md`
+(`python scripts/poc_dataflow_impala.py --apply`); los objetos `emu_poc_*` quedan en el tenant como demo.
+
 ## 6. Primeros comandos para retomar
 
 ```bash

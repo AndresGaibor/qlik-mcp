@@ -324,6 +324,21 @@ Medido en el tenant con `scripts/e2e_migracion.py` (detalle y tablas en `09-migr
 - **Do Reload**: no falla el run aunque la recarga termine `FAILED`; `Throw Error On Failed Reload` no lo cambia.
   El bloque `Condition` detiene la cadena en `mig_cadena_fallo`; la comparación final de esa prueba falla (pendiente).
 
+### POC Data Flow → Impala (2026-12)
+Sonda de Automate sobre `emu_demo_df_trx` (medido, sin ids):
+- **Buscar un Data Flow por nombre**: `Raw API Request` `GET v1/items` con la query como entrada `keyValue`
+  (`resourceType=app`, `resourceSubType=dataflow-prep`, `name`, `sort=+name`, `limit=100`) devuelve `{data: [...], links}`;
+  `{ $.buscarDataflow.data[0].resourceId }` es el id de la app y `.name` el nombre. Con la query pegada en la ruta
+  (`v1/items?...`) la salida queda `null`.
+- **Archivos que escribe un flujo**: de las funciones de texto de Automate solo funciona
+  `{implode: {regexparseall: { $.GetLoadScript.qScript }, 'INTO \[(lib:.*?)\]'}, '|'}`. Con `lib://` o `[^\]]` dentro
+  del grupo de captura, `regexparse`/`regexparseall` fallan (`Regex failed`, el run queda `failed`); `regexmatch` sin
+  grupo sí funciona, pero solo da la primera coincidencia.
+- **Rama `no` con bloques**: un `Condition` con `childFalseId` ejecuta los bloques de esa rama cuando la condición es falsa.
+- **`comment` de un bloque**: la API lo acepta y lo devuelve.
+- **Bloque `Error`**: no aparece en ninguna automatización del tenant, no se pudo capturar su `type`; las ramas `no`
+  terminan en un `Output` con el mensaje.
+
 ### Límites que quedan
 - `Avg` sobre valores grandes (~1,7·10⁹) sale cuantizado en Qlik (ver 9 ter); la batería usa solo `COUNT` y `SUM` en el caso de agregación simple.
 - `split-field` con `parts` mayor que 2 supone la misma regla (solo se midió con 2).

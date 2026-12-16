@@ -1,0 +1,246 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Data Flow a Impala</title><style>body{font:15px/1.55 system-ui,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem;color:#1d2433}
+h1,h2{color:#0a5c3a}pre{background:#0f1a14;color:#d7f5e3;padding:1rem;overflow:auto;border-radius:6px;font-size:12px}
+table{border-collapse:collapse;margin:.8rem 0}td,th{border:1px solid #c9d3cc;padding:.3rem .6rem;text-align:left}
+button{margin:.2rem .4rem .6rem 0;padding:.3rem .8rem;border:1px solid #0a5c3a;background:#fff;border-radius:4px;cursor:pointer}
+@media print{button{display:none}pre{white-space:pre-wrap}}</style><body><h1>POC Data Flow → Impala automática</h1>
+<p>Generado por <code>scripts/guia_impala.py</code>. Una automatización por Data Flow: cada ejecución busca el flujo por nombre,</p>
+<p>lee qué archivos escribe, lo recarga y escribe en Impala una tabla por archivo (CSV, Parquet o QVD) con los tipos</p>
+<p>medidos, y deja un resumen con tiempos.</p>
+<h2>1. Qué resuelve</h2>
+<svg viewBox="0 0 880 90" width="100%" role="img" aria-label="Flujo"><rect x="10" y="15" width="200" height="60" rx="8" fill="none" stroke="currentColor"/><text x="110" y="50" text-anchor="middle" font-size="14" fill="currentColor">1 Buscar el flujo</text><rect x="230" y="15" width="200" height="60" rx="8" fill="none" stroke="currentColor"/><text x="330" y="50" text-anchor="middle" font-size="14" fill="currentColor">2 Leer sus archivos</text><rect x="450" y="15" width="200" height="60" rx="8" fill="none" stroke="currentColor"/><text x="550" y="50" text-anchor="middle" font-size="14" fill="currentColor">3 Recargar el flujo</text><rect x="670" y="15" width="200" height="60" rx="8" fill="none" stroke="currentColor"/><text x="770" y="50" text-anchor="middle" font-size="14" fill="currentColor">4 Escribir en Impala</text></svg>
+<p>- El escritor iba a ~38 filas/s (un <code>Peek</code> por celda); ahora carga en bloque: 1111 filas/s con lote 1000.</p>
+<p>- La lista de archivos ya no se fija al crear: se lee del flujo en cada ejecución.</p>
+<p>- <code>create</code> falla antes de insertar si la tabla ya tiene filas.</p>
+<p>- Nombres de tabla y columna normalizados (<code>Ventas Mensuales</code> → <code>ventas_mensuales</code>).</p>
+<p>- <code>dfemu_pipeline_create</code> exige política (<code>emu_</code>) también sobre el Data Flow que recarga.</p>
+<p>- <code>dfemu_flow_build</code> admite varios destinos y Parquet/QVD.</p>
+<h2>2. Para el usuario funcional</h2>
+<p>1. En el Data Flow, añade destinos en DataFiles (CSV o Parquet, uno o varios).</p>
+<p>2. Abre la automatización <code>&lt;flujo&gt;_a_impala</code> y cambia solo <code>p_dataflow</code>, <code>p_mode</code>, <code>p_database</code> y <code>p_tables</code></p>
+<p>   (<code>archivo=tabla|archivo=tabla</code>, vacío = automático). Pulsa Run o prográmala.</p>
+<p>3. Lee el Output y el CSV <code>&lt;automatización&gt;_resumen.csv</code> (filas, tipos y segundos por archivo).</p>
+<p>Comprobación: <code>SELECT COUNT(*) FROM default.emu_ventas_detalle;</code> y <code>DESCRIBE default.emu_ventas_detalle;</code>.</p>
+<h2>3. Montaje</h2>
+<p>Con el MCP: <code>dfemu_pipeline_create {flow, dry_run: true}</code> → sin <code>dry_run</code> → <code>dfemu_automation_run</code>.</p>
+<p>A mano, los bloques en este orden:</p>
+<table><tr><th>Bloque</th><th>Contenido</th></tr><tr><td>p_dataflow, p_mode, p_database, p_tables, p_app, p_summary</td><td>Variables; solo las cuatro primeras se tocan.</td></tr><tr><td>buscarDataflow</td><td>Raw API Request <code>GET v1/items</code>, query <code>resourceType=app</code>, <code>resourceSubType=dataflow-prep</code>, <code>name={ $.p_dataflow }</code>, <code>sort=+name</code>, <code>limit=100</code>.</td></tr><tr><td>si_dataflow</td><td>Condition <code>{ $.buscarDataflow.data[0].name }</code> = <code>{ $.p_dataflow }</code>; rama no: Output con el aviso.</td></tr><tr><td>DataflowApp</td><td>Variable <code>{ $.buscarDataflow.data[0].resourceId }</code>.</td></tr><tr><td>GetLoadScript</td><td>Get Load Script de <code>{ $.DataflowApp }</code>.</td></tr><tr><td>Archivos</td><td>Variable <code>{implode: {regexparseall: { $.GetLoadScript.qScript }, &#x27;INTO \[(lib:.*?)\]&#x27;}, &#x27;</code></td><td>&#x27;}<code>.</code></td></tr><tr><td>HayArchivos / si_archivos</td><td><code>{if: { $.Archivos } = &#x27;&#x27;, &#x27;no&#x27;, &#x27;si&#x27;}</code> y Condition <code>= si</code>; rama no: Output.</td></tr><tr><td>DoReloadDataflow / si_DoReloadDataflow</td><td>Do Reload del flujo y Condition <code>status = SUCCEEDED</code>.</td></tr><tr><td>Script / setLoadScript</td><td>Variable con el script genérico (<code>SET vFiles = &#x27;{ $.Archivos }&#x27;</code>...) y Set Load Script en <code>{ $.p_app }</code>.</td></tr><tr><td>DoReload / si_DoReload</td><td>Do Reload de la app escritora y Condition <code>status = SUCCEEDED</code>.</td></tr><tr><td>output</td><td>Archivos, base, modo, estado y ruta del resumen.</td></tr></table>
+<h2>4. Script genérico (app escritora)</h2>
+<button onclick="copiar('c1')">Copiar</button><button onclick="bajar('c1','dfemu_impala.qvs')">Descargar .qvs</button><pre id="c1">// dfemu:impala-pipeline v2
+// Parametros: la automatizacion los cambia en cada ejecucion; el resto no se toca
+SET vDataflow = &#x27;emu_ventas&#x27;;
+SET vFiles = &#x27;lib://Espacio:DataFiles/emu_ventas_detalle.parquet|lib://Espacio:DataFiles/emu_ventas_ciudad.csv&#x27;;
+SET vMode = &#x27;replace&#x27;;
+SET vDb = &#x27;default&#x27;;
+SET vTables = &#x27;emu_ventas_ciudad=emu_ciudades&#x27;;
+LET vBatch = 2000;
+// Sesion: texto y numeros estables para medir tipos
+SET Verbatim = 1;
+SET DecimalSep = &#x27;.&#x27;;
+SET ThousandSep = &#x27;&#x27;;
+SET DateFormat = &#x27;YYYY-MM-DD&#x27;;
+SET TimestampFormat = &#x27;YYYY-MM-DD hh:mm:ss&#x27;;
+// dfemu:mode vMode
+IF Match(&#x27;$(vMode)&#x27;, &#x27;create&#x27;, &#x27;replace&#x27;, &#x27;append&#x27;, &#x27;truncate&#x27;) = 0 THEN
+  TRACE dfemu: modo no valido $(vMode);
+  CALL dfemu_modo_no_valido;
+END IF
+IF Len(&#x27;$(vDb)&#x27;) = 0 or Len(KeepChar(Lower(&#x27;$(vDb)&#x27;), &#x27;abcdefghijklmnopqrstuvwxyz0123456789_&#x27;)) &lt;&gt; Len(&#x27;$(vDb)&#x27;) THEN
+  TRACE dfemu: base de datos no valida $(vDb);
+  CALL dfemu_base_no_valida;
+END IF
+SUB dfemu_normaliza
+  LET vNTmp = Lower(vNIn);
+  LET vNTmp = Replace(Replace(Replace(Replace(Replace(Replace(Replace(vNTmp, &#x27;á&#x27;, &#x27;a&#x27;), &#x27;é&#x27;, &#x27;e&#x27;), &#x27;í&#x27;, &#x27;i&#x27;), &#x27;ó&#x27;, &#x27;o&#x27;), &#x27;ú&#x27;, &#x27;u&#x27;), &#x27;ñ&#x27;, &#x27;n&#x27;), &#x27;ü&#x27;, &#x27;u&#x27;);
+  LET vNOut = &#x27;&#x27;;
+  LET vNSep = 0;
+  FOR vNk = 1 TO Len(vNTmp)
+    LET vNc = Mid(vNTmp, vNk, 1);
+    IF Index(&#x27;abcdefghijklmnopqrstuvwxyz0123456789_&#x27;, vNc) &gt; 0 THEN
+      LET vNOut = vNOut &amp; vNc;
+      LET vNSep = 0;
+    ELSEIF vNSep = 0 THEN
+      LET vNOut = vNOut &amp; &#x27;_&#x27;;
+      LET vNSep = 1;
+    END IF
+  NEXT vNk
+  DO WHILE Left(vNOut, 1) = &#x27;_&#x27;
+    LET vNOut = Mid(vNOut, 2);
+  LOOP
+  DO WHILE Len(vNOut) &gt; 0 and Right(vNOut, 1) = &#x27;_&#x27;
+    LET vNOut = Left(vNOut, Len(vNOut) - 1);
+  LOOP
+  IF Len(vNOut) = 0 THEN
+    LET vNOut = &#x27;datos&#x27;;
+  END IF
+END SUB
+SUB dfemu_guarda_resumen
+  STORE [dfemu_resumen] INTO [lib://Espacio:DataFiles/emu_ventas_a_impala_resumen.csv] (txt);
+END SUB
+SUB dfemu_escribe
+  // dfemu:guard-table vTable
+  IF Left(&#x27;$(vTable)&#x27;, 4) &lt;&gt; &#x27;emu_&#x27; THEN
+    TRACE dfemu: la tabla $(vTable) no lleva el prefijo emu_;
+    CALL dfemu_tabla_no_permitida;
+  END IF
+  IF Len(KeepChar(Lower(&#x27;$(vTable)&#x27;), &#x27;abcdefghijklmnopqrstuvwxyz0123456789_&#x27;)) &lt;&gt; Len(&#x27;$(vTable)&#x27;) THEN
+    TRACE dfemu: nombre de tabla no valido $(vTable);
+    CALL dfemu_tabla_no_permitida;
+  END IF
+  LET vT0 = Num(Now(1));
+  LET vName = SubField(vFile, &#x27;/&#x27;, -1);
+  LET vExt = Lower(SubField(vName, &#x27;.&#x27;, -1));
+  LET vFmt = Pick(Match(vExt, &#x27;csv&#x27;, &#x27;txt&#x27;, &#x27;parquet&#x27;, &#x27;qvd&#x27;), &#x27;txt, utf8, embedded labels, delimiter is &#x27; &amp; chr(39) &amp; &#x27;,&#x27; &amp; chr(39) &amp; &#x27;, msq&#x27;, &#x27;txt, utf8, embedded labels, delimiter is &#x27; &amp; chr(39) &amp; &#x27;,&#x27; &amp; chr(39) &amp; &#x27;, msq&#x27;, &#x27;parquet&#x27;, &#x27;qvd&#x27;);
+  IF Len(vFmt) = 0 THEN
+    TRACE dfemu: $(vName) omitido, formato $(vExt) no soportado;
+    CONCATENATE ([dfemu_resumen]) LOAD &#x27;$(vDataflow)&#x27; AS dataflow, &#x27;$(vFile)&#x27; AS archivo, &#x27;$(vExt)&#x27; AS formato, &#x27;$(vDb)&#x27; AS base, &#x27;$(vTable)&#x27; AS tabla, &#x27;$(vMode)&#x27; AS modo, &#x27;omitido: formato no soportado&#x27; AS estado, Timestamp($(vT0), &#x27;YYYY-MM-DD hh:mm:ss&#x27;) AS inicio AUTOGENERATE 1;
+    CALL dfemu_guarda_resumen
+  END IF
+  EXIT SUB WHEN Len(vFmt) = 0;
+  [dfemu_src]:
+  NoConcatenate LOAD * FROM [$(vFile)] ($(vFmt));
+  LET vT1 = Num(Now(1));
+  LET vRows = NoOfRows(&#x27;dfemu_src&#x27;);
+  LET vNCols = NoOfFields(&#x27;dfemu_src&#x27;);
+  LET vCols = &#x27;&#x27;;
+  LET vVistas = &#x27;|&#x27;;
+  FOR i = 1 TO vNCols
+    LET vF = FieldName(i, &#x27;dfemu_src&#x27;);
+    [dfemu_t]:
+    NoConcatenate LOAD Sum(If(Len(Trim([$(vF)])) = 0, 0, If(IsNum(Num#([$(vF)], &#x27;.&#x27;, &#x27;&#x27;)), 0, 1))) AS nn, Sum(If(IsNum(Num#([$(vF)], &#x27;.&#x27;, &#x27;&#x27;)) and Frac(Num#([$(vF)], &#x27;.&#x27;, &#x27;&#x27;)) &lt;&gt; 0, 1, 0)) AS fr, Sum(If(IsNum(Num#([$(vF)], &#x27;.&#x27;, &#x27;&#x27;)) and Len(Text([$(vF)])) &gt; 1 and Left(Text([$(vF)]), 1) = &#x27;0&#x27; and Mid(Text([$(vF)]), 2, 1) &lt;&gt; &#x27;.&#x27;, 1, 0)) AS lz, Sum(If(Len(Trim([$(vF)])) = 0, 0, If((IsNum(Timestamp#(Replace(Text([$(vF)]), &#x27;T&#x27;, &#x27; &#x27;), &#x27;YYYY-MM-DD hh:mm:ss&#x27;)) and Timestamp(Timestamp#(Replace(Text([$(vF)]), &#x27;T&#x27;, &#x27; &#x27;), &#x27;YYYY-MM-DD hh:mm:ss&#x27;), &#x27;YYYY-MM-DD hh:mm:ss&#x27;) = Replace(Text([$(vF)]), &#x27;T&#x27;, &#x27; &#x27;)) or (IsNum(Timestamp#(Text([$(vF)]), &#x27;YYYY-MM-DD&#x27;)) and Date(Timestamp#(Text([$(vF)]), &#x27;YYYY-MM-DD&#x27;), &#x27;YYYY-MM-DD&#x27;) = Text([$(vF)])), 0, 1))) AS nt, Max(Len(Text([$(vF)]))) AS mx, Sum(If(Len(Trim([$(vF)])) &gt; 0, 1, 0)) AS cnt RESIDENT dfemu_src;
+    LET vType = If(Alt(Peek(&#x27;cnt&#x27;, 0, &#x27;dfemu_t&#x27;), 0) = 0, &#x27;STRING&#x27;, If(Alt(Peek(&#x27;nn&#x27;, 0, &#x27;dfemu_t&#x27;), 0) = 0 and Alt(Peek(&#x27;lz&#x27;, 0, &#x27;dfemu_t&#x27;), 0) = 0, If(Alt(Peek(&#x27;fr&#x27;, 0, &#x27;dfemu_t&#x27;), 0) &gt; 0, &#x27;DOUBLE&#x27;, If(Peek(&#x27;mx&#x27;, 0, &#x27;dfemu_t&#x27;) &gt; 18, &#x27;STRING&#x27;, &#x27;BIGINT&#x27;)), If(Alt(Peek(&#x27;nt&#x27;, 0, &#x27;dfemu_t&#x27;), 0) = 0, &#x27;TIMESTAMP&#x27;, &#x27;STRING&#x27;)));
+    DROP TABLE dfemu_t;
+    LET vNIn = vF;
+    CALL dfemu_normaliza
+    LET vC = If(Index(vVistas, &#x27;|&#x27; &amp; vNOut &amp; &#x27;|&#x27;) &gt; 0, vNOut &amp; &#x27;_&#x27; &amp; i, vNOut);
+    LET vVistas = vVistas &amp; vC &amp; &#x27;|&#x27;;
+    LET vCols = vCols &amp; If(i &gt; 1, &#x27;, &#x27;, &#x27;&#x27;) &amp; &#x27;`&#x27; &amp; vC &amp; &#x27;` &#x27; &amp; vType;
+    IF vType = &#x27;STRING&#x27; THEN
+      SET vE = If(Len(Text([$(vF)])) = 0, &#x27;NULL&#x27;, If(FindOneOf(Text([$(vF)]), chr(39) &amp; chr(92) &amp; chr(36) &amp; chr(10) &amp; chr(13) &amp; chr(9)) = 0, chr(39) &amp; Text([$(vF)]) &amp; chr(39), &#x27;concat(&#x27; &amp; chr(39) &amp; Replace(Replace(Replace(Replace(Replace(Replace(Text([$(vF)]), chr(39), chr(39) &amp; &#x27;, chr(39), &#x27; &amp; chr(39)), chr(92), chr(39) &amp; &#x27;, chr(92), &#x27; &amp; chr(39)), chr(36), chr(39) &amp; &#x27;, chr(36), &#x27; &amp; chr(39)), chr(10), chr(39) &amp; &#x27;, chr(10), &#x27; &amp; chr(39)), chr(13), chr(39) &amp; &#x27;, chr(13), &#x27; &amp; chr(39)), chr(9), chr(39) &amp; &#x27;, chr(9), &#x27; &amp; chr(39)) &amp; chr(39) &amp; &#x27;, &#x27; &amp; chr(39) &amp; chr(39) &amp; &#x27;)&#x27;));
+    ELSEIF vType = &#x27;TIMESTAMP&#x27; THEN
+      SET vE = If(Len(Text([$(vF)])) = 0, &#x27;NULL&#x27;, &#x27;CAST(&#x27; &amp; chr(39) &amp; Timestamp(Alt(Timestamp#(Replace(Text([$(vF)]), &#x27;T&#x27;, &#x27; &#x27;), &#x27;YYYY-MM-DD hh:mm:ss&#x27;), Timestamp#(Text([$(vF)]), &#x27;YYYY-MM-DD&#x27;)), &#x27;YYYY-MM-DD hh:mm:ss&#x27;) &amp; chr(39) &amp; &#x27; AS TIMESTAMP)&#x27;);
+    ELSEIF vType = &#x27;BIGINT&#x27; THEN
+      SET vE = If(Len(Text([$(vF)])) = 0, &#x27;NULL&#x27;, Num(Num#(Text([$(vF)]), &#x27;.&#x27;, &#x27;&#x27;), &#x27;0&#x27;, &#x27;.&#x27;, &#x27;&#x27;));
+    ELSE
+      SET vE = If(Len(Text([$(vF)])) = 0, &#x27;NULL&#x27;, Num(Num#(Text([$(vF)]), &#x27;.&#x27;, &#x27;&#x27;), &#x27;0.##############&#x27;, &#x27;.&#x27;, &#x27;&#x27;));
+    END IF
+    IF i = 1 THEN
+      SET vExprAll = $(vE);
+    ELSE
+      SET vExprAll = $(vExprAll) &amp; &#x27;, &#x27; &amp; $(vE);
+    END IF
+  NEXT i
+  LET vT2 = Num(Now(1));
+  IF &#x27;$(vMode)&#x27; = &#x27;replace&#x27; THEN
+    SQL DROP TABLE IF EXISTS `$(vDb)`.`$(vTable)` !EXECUTE_NON_SELECT_QUERY;
+  END IF
+  SQL CREATE TABLE IF NOT EXISTS `$(vDb)`.`$(vTable)` ($(vCols)) STORED AS PARQUET !EXECUTE_NON_SELECT_QUERY;
+  IF &#x27;$(vMode)&#x27; = &#x27;truncate&#x27; THEN
+    SQL TRUNCATE TABLE `$(vDb)`.`$(vTable)` !EXECUTE_NON_SELECT_QUERY;
+  END IF
+  [dfemu_antes]:
+  SQL SELECT COUNT(*) AS dfemu_antes_n FROM `$(vDb)`.`$(vTable)`;
+  LET vAntes = Alt(Peek(&#x27;dfemu_antes_n&#x27;, 0, &#x27;dfemu_antes&#x27;), 0);
+  DROP TABLE dfemu_antes;
+  IF &#x27;$(vMode)&#x27; = &#x27;create&#x27; and vAntes &gt; 0 THEN
+    TRACE dfemu: $(vDb).$(vTable) ya tiene $(vAntes) filas y create no inserta, usa append o replace;
+    CALL dfemu_tabla_con_datos;
+  END IF
+  [dfemu_filas]:
+  NoConcatenate LOAD Floor((RecNo() - 1) / $(vBatch)) AS dfemu_lote, &#x27;(&#x27; &amp; $(vExprAll) &amp; &#x27;)&#x27; AS dfemu_fila RESIDENT dfemu_src;
+  DROP TABLE dfemu_src;
+  [dfemu_lotes]:
+  NoConcatenate LOAD dfemu_lote, Concat(dfemu_fila, &#x27;, &#x27;) AS dfemu_valores RESIDENT dfemu_filas GROUP BY dfemu_lote;
+  IF Not IsNull(TableNumber(&#x27;dfemu_filas&#x27;)) THEN
+    DROP TABLE dfemu_filas;
+  END IF
+  LET vLotes = Alt(NoOfRows(&#x27;dfemu_lotes&#x27;), 0);
+  FOR vL = 0 TO vLotes - 1
+    LET vValues = Peek(&#x27;dfemu_valores&#x27;, vL, &#x27;dfemu_lotes&#x27;);
+    SQL INSERT INTO `$(vDb)`.`$(vTable)` VALUES $(vValues) !EXECUTE_NON_SELECT_QUERY;
+  NEXT vL
+  IF Not IsNull(TableNumber(&#x27;dfemu_lotes&#x27;)) THEN
+    DROP TABLE dfemu_lotes;
+  END IF
+  [dfemu_despues]:
+  SQL SELECT COUNT(*) AS dfemu_despues_n FROM `$(vDb)`.`$(vTable)`;
+  LET vTotal = Alt(Peek(&#x27;dfemu_despues_n&#x27;, 0, &#x27;dfemu_despues&#x27;), 0);
+  DROP TABLE dfemu_despues;
+  LET vT3 = Num(Now(1));
+  LET vSegLectura = Round((vT1 - vT0) * 86400, 0.1);
+  LET vSegTipos = Round((vT2 - vT1) * 86400, 0.1);
+  LET vSegEscritura = Round((vT3 - vT2) * 86400, 0.1);
+  LET vSegTotal = Round((vT3 - vT0) * 86400, 0.1);
+  LET vFps = If(vSegEscritura &gt; 0, Round(vRows / vSegEscritura), vRows);
+  CONCATENATE ([dfemu_resumen]) LOAD &#x27;$(vDataflow)&#x27; AS dataflow, &#x27;$(vFile)&#x27; AS archivo, &#x27;$(vExt)&#x27; AS formato, &#x27;$(vDb)&#x27; AS base, &#x27;$(vTable)&#x27; AS tabla, &#x27;$(vMode)&#x27; AS modo, $(vRows) AS filas_archivo, $(vAntes) AS filas_antes, $(vTotal) AS filas_tabla, $(vNCols) AS columnas, &#x27;$(vCols)&#x27; AS esquema, $(vLotes) AS lotes, $(vSegLectura) AS seg_lectura, $(vSegTipos) AS seg_tipos, $(vSegEscritura) AS seg_escritura, $(vSegTotal) AS seg_total, $(vFps) AS filas_por_seg, If($(vTotal) = $(vAntes) + $(vRows), &#x27;ok&#x27;, &#x27;verificacion fallida&#x27;) AS estado, Timestamp($(vT0), &#x27;YYYY-MM-DD hh:mm:ss&#x27;) AS inicio AUTOGENERATE 1;
+  CALL dfemu_guarda_resumen
+  TRACE dfemu-resumen: $(vName) -&gt; $(vDb).$(vTable) con $(vRows) filas, $(vNCols) columnas, $(vSegTotal) s;
+  IF vTotal &lt;&gt; vAntes + vRows THEN
+    TRACE dfemu: verificacion fallida en $(vTable) con $(vTotal) filas, esperadas $(vAntes) + $(vRows);
+    CALL dfemu_verificacion_fallida;
+  END IF
+END SUB
+LIB CONNECT TO &#x27;Laboratorio:Conexion_Impala&#x27;;
+[dfemu_resumen]:
+NoConcatenate LOAD &#x27;&#x27; AS dataflow, &#x27;&#x27; AS archivo, &#x27;&#x27; AS formato, &#x27;&#x27; AS base, &#x27;&#x27; AS tabla, &#x27;&#x27; AS modo, 0 AS filas_archivo, 0 AS filas_antes, 0 AS filas_tabla, 0 AS columnas, &#x27;&#x27; AS esquema, 0 AS lotes, 0 AS seg_lectura, 0 AS seg_tipos, 0 AS seg_escritura, 0 AS seg_total, 0 AS filas_por_seg, &#x27;&#x27; AS estado, &#x27;&#x27; AS inicio AUTOGENERATE 0;
+[dfemu_archivos]:
+NoConcatenate LOAD DISTINCT archivo WHERE Len(archivo) &gt; 0;
+LOAD Trim(SubField(&#x27;$(vFiles)&#x27;, &#x27;|&#x27;)) AS archivo AUTOGENERATE 1;
+IF Alt(NoOfRows(&#x27;dfemu_archivos&#x27;), 0) = 0 THEN
+  TRACE dfemu: el Data Flow $(vDataflow) no escribe archivos;
+  CALL dfemu_sin_archivos;
+END IF
+SUB dfemu_nombre_tabla
+  LET vName = SubField(vFile, &#x27;/&#x27;, -1);
+  LET vStemRaw = If(Index(vName, &#x27;.&#x27;) &gt; 0, Left(vName, Index(vName, &#x27;.&#x27;, -1) - 1), vName);
+  LET vOverride = TextBetween(&#x27;|&#x27; &amp; vTables &amp; &#x27;|&#x27;, &#x27;|&#x27; &amp; vStemRaw &amp; &#x27;=&#x27;, &#x27;|&#x27;);
+  LET vNIn = If(Len(vOverride) &gt; 0, vOverride, vStemRaw);
+  CALL dfemu_normaliza
+  LET vTable = &#x27;emu_&#x27; &amp; If(Left(vNOut, 4) = &#x27;emu_&#x27;, Mid(vNOut, 4 + 1), vNOut);
+END SUB
+LET vTablasVistas = &#x27;|&#x27;;
+FOR vI = 0 TO NoOfRows(&#x27;dfemu_archivos&#x27;) - 1
+  LET vFile = Peek(&#x27;archivo&#x27;, vI, &#x27;dfemu_archivos&#x27;);
+  CALL dfemu_nombre_tabla
+  IF Index(vTablasVistas, &#x27;|$(vTable)|&#x27;) &gt; 0 THEN
+    TRACE dfemu: dos archivos van a la tabla $(vTable), renombra uno con p_tables;
+    CALL dfemu_tabla_repetida;
+  END IF
+  LET vTablasVistas = vTablasVistas &amp; &#x27;$(vTable)&#x27; &amp; &#x27;|&#x27;;
+NEXT vI
+FOR vI = 0 TO NoOfRows(&#x27;dfemu_archivos&#x27;) - 1
+  LET vFile = Peek(&#x27;archivo&#x27;, vI, &#x27;dfemu_archivos&#x27;);
+  CALL dfemu_nombre_tabla
+  CALL dfemu_escribe
+NEXT vI
+DROP TABLE dfemu_archivos;</pre>
+<p>El escritor de un solo archivo (<code>dfemu_impala_script kind=writer</code>) usa el mismo generador:</p>
+<p><code>SET vFile = &#x27;lib://Espacio:DataFiles/emu_ventas_detalle.parquet&#x27;</code>, formato literal en el <code>LOAD</code>.</p>
+<h2>5. Tipos</h2>
+<table><tr><th>Tipo</th><th>Cuándo</th></tr><tr><td>BIGINT</td><td>todos los valores son enteros, sin ceros a la izquierda y hasta 18 dígitos</td></tr><tr><td>DOUBLE</td><td>numéricos con decimales</td></tr><tr><td>TIMESTAMP</td><td><code>YYYY-MM-DD</code> o <code>YYYY-MM-DD hh:mm:ss</code> (también con <code>T</code>)</td></tr><tr><td>STRING</td><td>todo lo demás: ceros a la izquierda, mezclas, más de 18 dígitos, texto</td></tr></table>
+<h2>6. Modos</h2>
+<p>Simulador: filas del archivo <input id="f" type="number" value="20000" oninput="modo()"> filas previas <input id="p" type="number" value="0" oninput="modo()"> modo <select id="m" onchange="modo()"><option>replace</option><option>append</option><option>truncate</option><option>create</option></select></p><p id="o"></p>
+<table><tr><th>Modo</th><th>Qué hace</th></tr><tr><td>replace</td><td>borra la tabla y la crea (por defecto; idempotente)</td></tr><tr><td>append</td><td>crea si no existe e inserta; con columnas nuevas falla: usa replace</td></tr><tr><td>truncate</td><td>crea si no existe, vacía e inserta</td></tr><tr><td>create</td><td>crea si no existe; si ya tiene filas, falla antes de insertar</td></tr></table>
+<h2>7. Resultados medidos (20 000 filas, 13 columnas, Parquet + CSV)</h2>
+<p>- Recarga del Data Flow: 6.5 s. Run completo de la automatización: 44.1 s.</p>
+<p>- <code>emu_ventas_detalle</code>: lectura 0 s, tipos 1.0 s, escritura 18.0 s, total 19.0 s.</p>
+<p>- Antes: ~38 filas/s; después: 1111 filas/s con lote 1000 (≈29×).</p>
+<table><tr><th>Filas por INSERT</th><th>Segundos (20 000 filas)</th><th>Filas/s</th></tr><tr><td>500</td><td>22.0</td><td>909</td></tr><tr><td>1000</td><td>14.0</td><td>1429</td></tr><tr><td>2000</td><td>10.0</td><td>2000</td></tr><tr><td>5000</td><td>10.0</td><td>2000</td></tr></table>
+<p>Lote por defecto: 2000 (empata con 5000; se elige el menor). Resolución del reloj de Qlik: 1 s.</p>
+<h2>8. Límites</h2>
+<p>Sin <code>merge</code>; <code>append</code> con columnas nuevas falla (usa <code>replace</code>); un emoji fuera del plano básico llega como dos U+FFFD;</p>
+<p><code>SET Verbatim = 1</code> no conserva los espacios de los extremos en el <code>LOAD</code>; el nombre del Data Flow debe ser único;</p>
+<p>rutas con <code>&#x27;</code> y campos con <code>]</code> no se admiten; una ejecución a la vez por automatización (la app escritora es</p>
+<p>compartida); <code>.xlsx</code> no se escribe; Automate no tiene bloque Error medido, las ramas «no» terminan en Output.</p>
+<p>En Automate <code>regexparseall</code> falla con <code>lib://</code> o <code>[^\]</code> dentro del grupo: se usa <code>INTO \[(lib:.*?)\]</code>.</p>
+<h2>9. Problemas frecuentes</h2>
+<p>- «No hay un Data Flow llamado…»: <code>p_dataflow</code> no coincide exactamente.</p>
+<p>- «dos archivos van a la misma tabla»: renombra uno con <code>p_tables</code>.</p>
+<p>- Recarga escritora <code>FAILED</code>: abre su registro; las líneas <code>dfemu:</code> dicen archivo y causa.</p>
+<h2>10. Replicar la POC</h2>
+<p>Requisitos: CLI <code>qlik</code> con contexto, <code>dfemu.local.json</code>, conexión Impala visible, <code>DFEMU_LAB_SSH</code> opcional.</p>
+<p><code>python scripts/poc_dataflow_impala.py --apply</code> (resultados en <code>out/e2e/</code>); limpieza: <code>--limpiar --apply</code>.</p>
+<p>Escritor simple de ejemplo (157 líneas) con <code>dfemu_impala_script</code>.</p><script>function copiar(id){navigator.clipboard.writeText(document.getElementById(id).innerText)}
+function bajar(id,n){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([document.getElementById(id).innerText],{type:'text/plain'}));a.download=n;a.click()}
+const D={replace:'DROP + CREATE + INSERT. Repetir no duplica.',append:'CREATE IF NOT EXISTS + INSERT. Acumula filas.',truncate:'CREATE IF NOT EXISTS + TRUNCATE + INSERT.',create:'CREATE IF NOT EXISTS; si la tabla ya tiene filas falla ANTES de insertar.'};
+function modo(){const f=+document.getElementById('f').value||0,m=document.getElementById('m').value,p=+document.getElementById('p').value||0;
+let r=m==='append'?p+f:(m==='create'&&p>0?p+' (falla, no inserta)':f);document.getElementById('o').textContent=D[m]+' Filas tras la ejecucion: '+r};modo()</script></body></html>

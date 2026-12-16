@@ -55,3 +55,15 @@ def test_impala_connection_elige_la_unica_y_pide_elegir_si_hay_varias():
     assert pipeline.impala_connection([c1, c2], espacios, "B") == "Corp:B"
     with pytest.raises(ValueError, match="no hay una conexión"):
         pipeline.impala_connection([otra], espacios)
+
+
+def test_plan_usa_replace_por_omision_y_rechaza_dos_archivos_en_la_misma_tabla():
+    assert {d["mode"] for d in pipeline.plan(SCRIPT)} == {"replace"}
+    duplicado = "STORE a INTO [lib://E:DataFiles/x.csv] (txt);\nSTORE b INTO [lib://E:DataFiles/emu_x.parquet] (parquet);"
+    with pytest.raises(ValueError, match="misma tabla"):
+        pipeline.plan(duplicado)
+
+
+def test_automation_name_y_prefijo_solo_el_primero():
+    assert pipeline.automation_name("Ventas Diarias", ("emu_",)) == "emu_ventas_diarias_a_impala"
+    assert pipeline.table_for("lib://E:DataFiles/poc_x.csv", ("emu_", "poc_")) == "emu_poc_x"

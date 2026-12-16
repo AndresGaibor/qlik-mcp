@@ -14,7 +14,6 @@ from typing import Any
 from . import impala, policy
 
 _STORE = re.compile(r"\bSTORE\b[^;]*?\bINTO\s+\[(lib://[^\]]+)\]", re.IGNORECASE | re.DOTALL)
-_FORMATOS_ESCRITOR = (".csv", ".txt", ".parquet", ".qvd")
 
 
 def stores(script: str) -> list[str]:
@@ -23,7 +22,7 @@ def stores(script: str) -> list[str]:
     vistas: list[str] = []
     for m in _STORE.finditer(sin_comentarios):
         ruta = m.group(1).strip()
-        if PurePosixPath(ruta).suffix.lower() in _FORMATOS_ESCRITOR and ruta not in vistas:
+        if PurePosixPath(ruta).suffix.lower() in impala.FORMATOS_ESCRITOR and ruta not in vistas:
             vistas.append(ruta)
     return vistas
 
@@ -31,14 +30,16 @@ def stores(script: str) -> list[str]:
 def table_for(path: str, prefixes: Iterable[str] | None = None) -> str:
     """Nombre de tabla de Impala derivado del archivo: minúsculas, sin acentos ni símbolos y con el prefijo permitido."""
     pref = tuple(prefixes or policy.load().prefixes)
-    stem = PurePosixPath(path).stem.lower()
-    for tilde, base in zip("áéíóúñü", "aeiounu", strict=True):
-        stem = stem.replace(tilde, base)
-    stem = re.sub(r"[^a-z0-9_]+", "_", stem).strip("_") or "datos"
-    return stem if stem.startswith(pref) else f"{pref[0]}{stem}"
+    stem = impala.normaliza(PurePosixPath(path).stem)
+    return stem if stem.startswith(pref[0]) else f"{pref[0]}{stem}"
 
 
-def plan(script: str, table: str | Mapping[str, str] = "", mode: str = "append",
+def automation_name(flow_name: str, prefixes: Iterable[str] | None = None) -> str:
+    """Nombre de la automatización de un Data Flow: `<tabla derivada del flujo>_a_impala`."""
+    return f"{table_for(flow_name, prefixes)}_a_impala"
+
+
+def plan(script: str, table: str | Mapping[str, str] = "", mode: str = "replace",
          database: str = "default") -> list[dict[str, str]]:
     """Un destino de Impala por cada archivo que el flujo escribe: `{table, source, mode, database}`.
 
@@ -57,6 +58,11 @@ def plan(script: str, table: str | Mapping[str, str] = "", mode: str = "append",
         stem = PurePosixPath(ruta).stem
         nombre = table if isinstance(table, str) and table else (table.get(stem, "") if isinstance(table, Mapping) else "")
         destinos.append({"table": nombre or table_for(ruta), "source": ruta, "mode": mode, "database": database})
+    vistas: set[str] = set()
+    for d in destinos:
+        if d["table"] in vistas:
+            raise ValueError(f"dos archivos van a la misma tabla `{d['table']}`: renombra con `tables`")
+        vistas.add(d["table"])
     return destinos
 
 

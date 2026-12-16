@@ -74,7 +74,7 @@ obligatorio fallido: `mig_texto_especial` y `mig_cadena_fallo`. Los pasos inform
 | `mig_ctas_pushdown` | `execute by impala` drop / create parquet / compute stats | script de bloques `DROP ... PURGE`, `CREATE TABLE ... STORED AS PARQUET AS`, `COMPUTE STATS` | 50 grupos, total -1 230 853,48; particionado 20 000 filas, 8 particiones; CTAS 14,2 s. Informativo: `SET SYNC_DDL=1` acepta la recarga |
 | `mig_fechas_macro` | `intnx`, `today()-5`, mes anterior | `Date`, `AddMonths`, `MonthStart` y límites en `CAST(... AS TIMESTAMP)` | límite de 5 días: 539 = 539 (Qlik = Impala); mes anterior: 2 489 = 2 489. Reloj: no concluyente (ver abajo) |
 | `mig_otro_esquema` | escribir en otro esquema | `writer_script` con `database="poc_ingesta_parquet"` | 150 filas en el esquema; esquema inexistente: `FAILED` con diagnóstico |
-| `mig_texto_especial` | `insert into` con texto raro | `writer_script` `replace` de 12 filas a una tabla | **FALLA**: fila 9 (emoji) y fila 11 (espacios en los extremos) difieren. Resto de celdas iguales (salto de línea, tab, comillas, `;`, `$(vX)`, texto vacío). Tipos en Impala: `id` STRING, `id_largo` STRING, `fecha_ok` TIMESTAMP, `fecha_mixta` STRING, `monto` DOUBLE |
+| `mig_texto_especial` | `insert into` con texto raro | `writer_script` `replace` de 12 filas a una tabla | Pasa (2026-12-16) aceptando dos límites de Qlik: fila 9 (emoji) y fila 11 (espacios en los extremos). Resto de celdas iguales (salto de línea, tab, comillas, `;`, `$(vX)`, texto vacío). Tipos en Impala: `id` STRING, `id_largo` STRING, `fecha_ok` TIMESTAMP, `fecha_mixta` STRING, `monto` DOUBLE |
 | `mig_archivo_sftp` | `infile` / `proc import dbms=dlm` | LOAD `txt` `codepage 1252`, `;`, desde SFTP; `STORE` de salida | 30 filas; suma 165 097,5; 3 fechas distintas; 3 filas `Peñón`. Informativo: UTF-8 rechazado por el motor |
 | `mig_excel_usuario` | `proc import dbms=xlsx` | LOAD `ooxml` de dos hojas; `STORE` a CSV | 60 filas (wide) y 3 (diccionario); suma mensual 1 685 597,65. Informativo: Data Flow con XLSX como fuente: build `VALID` |
 | `mig_include_compartido` | `%include` | `Must_Include` de un `.txt` con `SUB`, `CALL` | recarga `SUCCEEDED`. Include inexistente: `FAILED` (`file not found`). DataFiles no admite `.qvs` |
@@ -116,7 +116,12 @@ por resuelto.
 | Lector de 200 000 filas a Parquet | 12,6 s (verificación 2,4 s); 779,3 KB |
 | Data Flow de 200 000 filas (CSV) | build 43,1 s; recarga 6,2 s; comparación 17,8 s (50 grupos, totales ×10 = base) |
 
-Conclusión operativa: el escritor de Impala es el cuello de botella (decenas de filas por segundo). Para
+**Actualización 2026-12-16:** el escritor nuevo (carga en bloque) mide 909, 1 429 y 2 000 filas/s con lote de 500,
+1 000 y 2 000 (20 000 filas; 5 000 empata con 2 000), unas 30-50 veces las cifras de arriba; `SET Verbatim = 1`
+no conserva los espacios de los extremos (`mig_texto_especial` fila 11 sigue siendo un límite del `LOAD`). Ver
+`10-poc-dataflow-impala.md`. Lo que sigue describe la medida anterior.
+
+Conclusión operativa (medida anterior): el escritor de Impala es el cuello de botella (decenas de filas por segundo). Para
 volumen, la vía es el CTAS en Impala; el staging de archivos grandes va en Parquet si la fuente lo admite
 (ver límites).
 

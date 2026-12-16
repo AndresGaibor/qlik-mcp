@@ -5,6 +5,7 @@ import json
 import re
 import sys
 import time
+from pathlib import PurePosixPath
 from typing import Any
 
 from ... import diagnose, jsonio, policy, redact
@@ -113,46 +114,60 @@ class AutomationTools(ToolsBase):
         a = automate.new(self.bridge(True), name, automate_templates.build_workspace(steps), "", space_id)
         return f"automatizacion creada: {a.get('name')} ({a.get('id')}) desde la plantilla {template}"
 
-    def pipeline_create(self, flow: str, tables: Any = "", mode: str = "append", database: str = "default",
+    def pipeline_create(self, flow: str, tables: Any = "", mode: str = "replace", database: str = "default",
                         connection: str = "", name: str = "", run: bool = False, dry_run: bool = False) -> str:
-        """Data Flow -> Impala en un paso: detecta lo que el flujo escribe, propone tablas y crea la automatizacion.
+        """Data Flow -> Impala en un paso: crea la automatizacion que lee, en cada ejecucion, lo que el flujo escribe.
 
         El usuario no declara esquema ni tipos: el escritor los mide al ejecutarse. `dry_run` solo muestra el plan.
         """
-        from ... import automate, automate_templates, pipeline
+        from ... import automate, automate_templates, impala, pipeline
 
         ref = self._flow(flow)
+        self._check_write(str(ref.name), str(ref.space_id), "el Data Flow que recarga la automatización")
         script = str(self.bridge(False).script_get(ref.app_id))
         try:
+            if isinstance(tables, str) and "=" in tables:
+                tables = impala.serializa_tablas(tables)
+                tables = dict(par.split("=", 1) for par in tables.split("|")) if tables else ""
             destinos = pipeline.plan(script, tables, mode, database)
+            if isinstance(tables, str) and tables:
+                tables = {PurePosixPath(destinos[0]["source"]).stem: tables}
+            serializadas = impala.serializa_tablas(tables) if tables else ""
             remote = self.remote(False)
             espacios = {str(s["id"]): str(s["name"]) for s in remote.spaces()}
             conexion = pipeline.impala_connection(remote.connections(None), espacios, connection)
         except ValueError as e:
             raise Failed(str(e)) from e
-        auto = name or f"{ref.name}_a_impala"
+        auto = name or pipeline.automation_name(str(ref.name))
         escritora = f"{auto}_app"
+        resumen_nombre = f"{auto}_resumen.csv"
         plan = "\n".join(f"- {d['source'].rsplit('/', 1)[-1]} -> {d['database']}.{d['table']} ({d['mode']})" for d in destinos)
         if dry_run:
             return (f"plan (no se creo nada): automatizacion {auto}, app escritora {escritora}, conexion Impala {_sin_ip(conexion)}\n{plan}\n"
-                    "los tipos de cada columna se miden al ejecutar; el modo y la tabla se cambian luego con dfemu_automation_set_params")
+                    "la lista de archivos se vuelve a leer del Data Flow en cada ejecucion; los tipos se miden al ejecutar; "
+                    "cambia modo, base o nombres con dfemu_automation_set_params (mode, database, tables)")
         space_id = remote.space_id("")
         self._check_write(auto, space_id, "el nombre de la automatizacion")
         self._check_write(escritora, space_id, "la app escritora")
+        self._check_write(resumen_nombre, space_id, "el CSV de resumen")
+        espacio = espacios.get(space_id, "")
         try:
             app_id = str(self._app(escritora).app_id)
         except Failed:
             app_id = self.remote(True).create_app(escritora, space_id)
-        params = {"app": app_id, "dataflow_app": str(ref.app_id), "connection": conexion, "targets": json.dumps(destinos)}
-        if len(destinos) == 1:
-            params = {"app": app_id, "dataflow_app": str(ref.app_id), "connection": conexion, **destinos[0]}
+        params = {"app": app_id, "dataflow": str(ref.name), "connection": conexion, "mode": mode,
+                  "database": database, "tables": serializadas,
+                  "summary": f"lib://{espacio}:DataFiles/{resumen_nombre}"}
         steps = automate_templates.plantilla("dataflow_to_impala", params)
         a = automate.new(self.bridge(True), auto, automate_templates.build_workspace(steps), "", space_id)
         salida = (f"pipeline creado: {a.get('name')} ({a.get('id')}); escribe en Impala:\n{plan}\n"
-                  "ejecutalo con dfemu_automation_run; cambia modo o tabla con dfemu_automation_set_params "
-                  "(mode, table; con varios destinos mode_1, table_2...)")
+                  "ejecutalo con dfemu_automation_run; cambia modo, base o nombres con dfemu_automation_set_params "
+                  "(mode, database, tables)")
         if run:
+            t0 = time.monotonic()
             salida += "\n" + self.automation_run(str(a.get("id")))
+            salida += (f"\ntiempo de la ejecucion: {time.monotonic() - t0:.1f} s"
+                       f"\nresumen por archivo: dfemu_file_download file={resumen_nombre}")
         return salida
 
     def automation_set_params(self, automation: str, params: dict[str, Any]) -> str:

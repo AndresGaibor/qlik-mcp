@@ -223,3 +223,46 @@ def test_flow_build_rejects_non_emulator_name_before_creating():
     else:
         raise AssertionError("se creó un flujo fuera de la política")
     assert remote.pushed == []
+
+
+def _build(remote, **destino):
+    tools = mcp.Tools(remote_factory=lambda _apply: remote, env={"DFEMU_MCP_STATE_DIR": "out/test-state"})
+    spec = {"name": "emu_nuevo", "sources": [{"dataset": "ventas.csv", "label": "ventas"}], **destino}
+    return tools.flow_build(spec)
+
+
+def test_flow_build_varios_destinos_con_parquet_usa_extension_y_formato_reales():
+    remote = FakeRemote()
+    _build(remote, targets=[
+        {"label": "A", "file": "emu_a.parquet", "after": "ventas", "connection": "DataFiles"},
+        {"label": "B", "file": "emu_b.csv", "after": "ventas", "connection": "DataFiles"}])
+    nodos = [n for n in remote.pushed[0][1]["nodes"] if n["label"] in ("A", "B")]
+    assert len(nodos) == 2
+    ajustes = [n["component"]["properties"]["configuration"]["settings"] for n in nodos]
+    assert ajustes[0]["extension"] == "parquet" and ajustes[0]["format"] == "parquet"
+    assert ajustes[1]["extension"] == "csv" and ajustes[1]["format"] == "txt"
+
+
+def test_flow_build_rechaza_target_y_targets_a_la_vez():
+    remote = FakeRemote()
+    with pytest.raises(mcp.Failed, match="no ambos"):
+        _build(remote, target={"file": "emu_a.csv"}, targets=[{"file": "emu_b.csv"}])
+    assert remote.pushed == []
+
+
+@pytest.mark.parametrize("destino", [{"file": "emu_a.xlsx", "connection": "DataFiles"},
+                                     {"file": "emu_a.parquet"}])
+def test_flow_build_rechaza_destinos_no_admitidos_antes_de_crear(destino):
+    remote = FakeRemote()
+    with pytest.raises(mcp.Failed):
+        _build(remote, targets=[destino])
+    assert remote.pushed == [] and remote.discarded == []
+
+
+def test_pipeline_create_sobre_un_flujo_sin_prefijo_se_deniega_sin_crear_nada():
+    remote = FakeRemote()
+    remote.find = lambda name: FlowRef("ventas", BASE, SANDBOX_SPACE_ID)
+    tools = mcp.Tools(remote_factory=lambda _apply: remote, env={"DFEMU_MCP_STATE_DIR": "out/test-state"})
+    with pytest.raises(mcp.Denied):
+        tools.pipeline_create("ventas", dry_run=True)
+    assert remote.pushed == []

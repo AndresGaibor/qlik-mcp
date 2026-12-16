@@ -46,6 +46,7 @@ GUIDE = {
         "  Para crear desde otra automatizacion usa `dfemu_automation_create` con base y params sin prefijo p_.\n"
         "  Para encadenar recargas usa reload_apps con nombres o ids en orden, sin base ni workspace.\n"
         "- `dfemu_automation_template` crea una automatizacion desde `script_reload`, `dataflow_reload`, `dataflow_retarget`, `impala_writer` o `dataflow_to_impala`.\n"
+        "  `dataflow_to_impala` detecta los archivos del Data Flow en cada ejecucion; sus parametros son `dataflow`, `mode`, `database` y `tables`.\n"
         "- un run no recibe inputs: fija los parametros `p_<clave>` con `dfemu_automation_set_params` y luego `dfemu_automation_run`.\n"
         "- `dfemu_automation_copy` y `dfemu_automation_delete` solo sobre objetos escribibles.\n"
         "- `dfemu_task_schedule` programa una tarea; una tarea deshabilitada no se puede arrancar."

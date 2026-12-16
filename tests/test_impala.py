@@ -14,30 +14,28 @@ FUENTE_CSV = "lib://Entrenamiento Dataflow:DataFiles/emu_prod_trx.csv"
 FUENTE_PARQUET = "lib://Entrenamiento Dataflow:DataFiles/emu_prod_trx.parquet"
 
 
-def test_writer_infiere_bigint_double_y_permite_desactivarlo():
+def test_writer_mide_tipos_y_carga_en_bloque_sin_bucle_por_celda():
     s = impala.writer_script("S:Impala", "emu_tipos", "lib://S:DataFiles/emu_x.parquet")
-    assert "infer" not in s.lower() or "DOUBLE" in s
     assert "Num#(" in s and "Fabs" not in s
     assert "'TIMESTAMP'" in s and "AS TIMESTAMP)" in s  # fechas ISO sin que el usuario declare el tipo
-    assert "If(vTy = 'BIGINT', Num(Num#(vVal, '.', ''), '0'" in s  # un entero no se inserta como 1.0000 (DECIMAL)
+    assert "Num(Num#(Text([$(vF)]), '.', ''), '0', '.', '')" in s  # un entero no se inserta como 1.0000 (DECIMAL)
     assert "chr(39), chr(39) & ', chr(39), '" in s
-    assert "'$', chr(39) & ', chr(36), '" in s and "'concat('" in s
+    assert "chr(36), chr(39) & ', chr(36), '" in s and "'concat('" in s
     assert "chr(10)" in s and "chr(13)" in s and "chr(9)" in s and "chr(92)" in s
-    plain = impala.writer_script("S:Impala", "emu_tipos", "lib://S:DataFiles/emu_x.parquet", infer_types=False)
-    assert "LET vType = 'STRING';" in plain
+    assert "SET Verbatim = 1;" in s
+    assert "Concat(dfemu_fila" in s and "Peek(FieldName(" not in s  # una vuelta al bucle por celda
 
 
-def test_writer_create_pasa_la_guarda_sql_y_crea_la_tabla():
+def test_writer_create_pasa_la_guarda_sql_y_falla_antes_de_insertar_si_hay_filas():
     script = impala.writer_script(CONEXION, "emu_trx", FUENTE_CSV)
     policy.check_sql(script)
-    assert "CREATE TABLE `default`.`emu_trx`" in script
-    assert "DROP TABLE IF EXISTS" not in script
-    assert "[dfemu_check]: SQL SELECT COUNT(*)" in script
+    assert "CREATE TABLE IF NOT EXISTS `$(vDb)`.`$(vTable)`" in script
+    assert script.index("CALL dfemu_tabla_con_datos") < script.index("SQL INSERT INTO")
     assert "dfemu_verificacion_fallida" in script and "vAntes" in script
 
 
 def test_writer_con_variable_pasa_la_guarda_y_una_tabla_ajena_se_rechaza():
-    script = impala.writer_script(CONEXION, "emu_trx", FUENTE_CSV, table_var=True)
+    script = impala.writer_script(CONEXION, "emu_trx", FUENTE_CSV)
     policy.check_sql(script)
     assert "SET vTable = 'emu_trx';" in script
     assert "IF Left('$(vTable)', 4) <> 'emu_' THEN" in script
@@ -53,22 +51,48 @@ def test_tabla_sin_prefijo_permitido_no_se_genera():
         impala.drop_script(CONEXION, "ventas")
 
 
-def test_replace_borra_antes_de_crear():
+def test_modo_replace_borra_antes_de_crear_y_se_decide_al_ejecutar():
     script = impala.writer_script(CONEXION, "emu_trx", FUENTE_CSV, mode="replace")
     policy.check_sql(script)
+    assert "SET vMode = 'replace';" in script
     assert script.index("DROP TABLE IF EXISTS") < script.index("CREATE TABLE")
-
-
-def test_append_solo_inserta_sin_crear_la_tabla():
-    script = impala.writer_script(CONEXION, "emu_trx", FUENTE_CSV, mode="append")
-    policy.check_sql(script)
-    assert "CREATE TABLE" not in script
-    assert "INSERT INTO `default`.`emu_trx` VALUES" in script
 
 
 def test_parquet_usa_su_formato_de_carga():
     script = impala.writer_script(CONEXION, "emu_trx", FUENTE_PARQUET)
-    assert f"[dfemu_src]: LOAD * FROM [{FUENTE_PARQUET}] (parquet);" in script
+    assert f"SET vFile = '{FUENTE_PARQUET}';" in script
+    assert "LOAD * FROM [$(vFile)] (parquet);" in script
+    assert "($(vFmt))" in impala.pipeline_writer_script(CONEXION, FUENTE_PARQUET, "lib://S:DataFiles/emu_r.csv")
+
+
+def test_pipeline_con_dos_archivos_renombre_y_resumen():
+    files = "lib://S:DataFiles/a.parquet|lib://S:DataFiles/b.csv"
+    s = impala.pipeline_writer_script("S:C", files, "lib://S:DataFiles/emu_r.csv", tables={"a": "emu_x"})
+    policy.check_sql(s)
+    assert f"SET vFiles = '{files}';" in s and "SET vTables = 'a=emu_x';" in s
+    assert "STORE [dfemu_resumen] INTO [lib://S:DataFiles/emu_r.csv] (txt);" in s
+
+
+@pytest.mark.parametrize("summary", ["lib://S:DataFiles/r.csv", "lib://S:DataFiles/emu_r.parquet"])
+def test_pipeline_resumen_sin_prefijo_o_que_no_es_csv_falla(summary):
+    with pytest.raises(ValueError):
+        impala.pipeline_writer_script("S:C", "lib://S:DataFiles/a.csv", summary)
+
+
+def test_pipeline_rechaza_formato_vacio_y_tablas_repetidas():
+    with pytest.raises(ValueError):
+        impala.pipeline_writer_script("S:C", "lib://S:DataFiles/a.xlsx", "lib://S:DataFiles/emu_r.csv")
+    with pytest.raises(ValueError):
+        impala.pipeline_writer_script("S:C", " | ", "lib://S:DataFiles/emu_r.csv")
+    with pytest.raises(ValueError, match="misma tabla"):
+        impala.pipeline_writer_script("S:C", "lib://S:DataFiles/a.csv|lib://S:DataFiles/emu_a.parquet",
+                                      "lib://S:DataFiles/emu_r.csv")
+
+
+@pytest.mark.parametrize(("texto", "esperado"), [("Ventas Mensuales", "ventas_mensuales"), ("Año-2026", "ano_2026"),
+                                                ("__x__", "x"), ("!!!", "datos"), ("a_ b", "a__b")])
+def test_normaliza_nombres(texto, esperado):
+    assert impala.normaliza(texto) == esperado
 
 
 @pytest.mark.parametrize("lotes", [0, 5001])

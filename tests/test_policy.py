@@ -134,3 +134,18 @@ def test_check_sql_vtable_asignada_sin_prefijo(cfg):
 def test_check_sql_rechaza_otra_variable_como_tabla(cfg):
     with pytest.raises(policy.SafetyError, match="variable que dfemu no puede comprobar"):
         policy.check_sql("SQL INSERT INTO default.$(tabla) VALUES (1);")
+
+
+PREFIJADA = GUARDA.replace(
+    "SET vTable = 'emu_t';", "LET vTable = 'emu_' & If(Left(vNOut, 4) = 'emu_', Mid(vNOut, 5), vNOut);")
+
+
+def test_check_sql_vtable_derivada_con_prefijo_literal(cfg):
+    policy.check_sql(PREFIJADA + "SQL INSERT INTO default.$(vTable) VALUES (1);")
+
+
+@pytest.mark.parametrize("asigna", ["LET vTable = 'ventas_' & x;", "LET vTable = 'emu_' & '$(x)';"])
+def test_check_sql_vtable_derivada_sin_prefijo_o_con_expansion(cfg, asigna):
+    script = GUARDA.replace("SET vTable = 'emu_t';", asigna) + "SQL INSERT INTO default.$(vTable) VALUES (1);"
+    with pytest.raises(policy.SafetyError, match="solo puede asignarse"):
+        policy.check_sql(script)

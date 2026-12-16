@@ -104,20 +104,29 @@ class FlowTools(ToolsBase):
         nombre = str(spec.get("name") or "")
         fuentes_raw = spec.get("sources") or []
         pasos_raw = spec.get("steps") or []
-        destino_raw = spec.get("target") or {}
+        if spec.get("target") and spec.get("targets"):
+            raise Failed("pasa `target` o `targets`, no ambos")
+        destinos_raw = spec.get("targets") if spec.get("targets") else [spec.get("target") or {}]
         if not isinstance(fuentes_raw, list) or not all(isinstance(x, dict) for x in fuentes_raw):
             raise Failed("`sources` debe ser una lista de objetos")
         if not isinstance(pasos_raw, list) or not all(isinstance(x, dict) for x in pasos_raw):
             raise Failed("`steps` debe ser una lista de objetos")
-        if not isinstance(destino_raw, dict):
-            raise Failed("`target` debe ser un objeto")
+        if not isinstance(destinos_raw, list) or not all(isinstance(x, dict) for x in destinos_raw):
+            raise Failed("`target`/`targets` debe ser un objeto o una lista de objetos")
         fuentes: list[dict[str, Any]] = fuentes_raw
         pasos: list[dict[str, Any]] = pasos_raw
-        destino: dict[str, Any] = destino_raw
+        destinos: list[dict[str, Any]] = destinos_raw
         if not fuentes:
             raise Failed("la especificacion necesita al menos una fuente en `sources`")
-        if not destino.get("file"):
+        if not destinos or not all(d.get("file") for d in destinos):
             raise Failed("`target.file` es obligatorio: el nombre del archivo de salida")
+        formatos = {"csv": "txt", "txt": "txt", "parquet": "parquet", "qvd": "qvd"}
+        for d in destinos:
+            ext_d = str(d["file"]).rpartition(".")[2].lower() if "." in str(d["file"]) else "csv"
+            if ext_d not in formatos:
+                raise Failed(f"formato de destino no admitido: .{ext_d} (usa csv, txt, parquet o qvd)")
+            if not d.get("connection") and ext_d != "csv":
+                raise Failed("los destinos parquet/qvd necesitan connection: DataFiles")
         for paso in pasos:
             tipo = str(paso.get("type") or "")
             if tipo not in flowctl.PROCESSORS:
@@ -126,26 +135,30 @@ class FlowTools(ToolsBase):
         remoto = self.remote(True)
         space_id = remoto.space_id(str(spec.get("space") or ""))
         self._check_write(nombre, space_id, "el flujo nuevo")
-        archivo = str(destino["file"])
-        self._check_write(archivo, space_id, "el archivo de salida")
-        conexion = str(destino.get("connection") or "")
-        if conexion and conexion != "DataFiles":
-            raise Failed(f"`target.connection` solo admite `DataFiles` (o omitirla): `{conexion}`")
-        if conexion:
-            # configuracion medida en un flujo con destino DataFiles: sin $datasourceId, el archivo va por nombre
-            nombre_espacio = next((str(s["name"]) for s in remoto.spaces() if s["id"] == space_id), "")
-            base_nombre, punto, ext = archivo.rpartition(".")
-            plantilla = {"$state": "CONFIGURED", "name": str(destino.get("label") or "Destino"),
-                         "settings": {"connectionName": "DataFiles", "extension": ext if punto else "csv",
-                                      "fileName": base_nombre if punto else archivo, "format": "txt",
-                                      "spaceName": nombre_espacio, "treatAsRelative": False}}
-        else:
-            plantilla = remoto.target_template(self._flow(str(spec.get("target_from") or "emu_e2e_calidad")).app_id)
-            ajustes = plantilla.get("settings") if isinstance(plantilla.get("settings"), dict) else None
-            if ajustes is None or "fileName" not in ajustes:
-                raise Failed("la plantilla del destino no trae `settings.fileName`")
-            carpeta = str(ajustes["fileName"]).rpartition("/")[0]
-            ajustes["fileName"] = f"{carpeta}/{archivo}" if carpeta else archivo
+        plantillas: list[dict[str, Any]] = []
+        for destino in destinos:
+            archivo = str(destino["file"])
+            self._check_write(archivo, space_id, "el archivo de salida")
+            conexion = str(destino.get("connection") or "")
+            if conexion and conexion != "DataFiles":
+                raise Failed(f"`target.connection` solo admite `DataFiles` (o omitirla): `{conexion}`")
+            if conexion:
+                # configuracion medida en un flujo con destino DataFiles: sin $datasourceId, el archivo va por nombre
+                nombre_espacio = next((str(s["name"]) for s in remoto.spaces() if s["id"] == space_id), "")
+                base_nombre, punto, ext = archivo.rpartition(".")
+                ext = ext.lower() if punto else "csv"
+                plantilla = {"$state": "CONFIGURED", "name": str(destino.get("label") or "Destino"),
+                             "settings": {"connectionName": "DataFiles", "extension": ext,
+                                          "fileName": base_nombre if punto else archivo, "format": formatos[ext],
+                                          "spaceName": nombre_espacio, "treatAsRelative": False}}
+            else:
+                plantilla = remoto.target_template(self._flow(str(spec.get("target_from") or "emu_e2e_calidad")).app_id)
+                ajustes = plantilla.get("settings") if isinstance(plantilla.get("settings"), dict) else None
+                if ajustes is None or "fileName" not in ajustes:
+                    raise Failed("la plantilla del destino no trae `settings.fileName`")
+                carpeta = str(ajustes["fileName"]).rpartition("/")[0]
+                ajustes["fileName"] = f"{carpeta}/{archivo}" if carpeta else archivo
+            plantillas.append(plantilla)
         nuevo = remoto.create(nombre, space_id)
         try:
             grafo = (remoto.pull(nuevo.app_id).get("dataflow") or {}).get("graph") or {"nodes": [], "edges": []}
@@ -162,10 +175,11 @@ class FlowTools(ToolsBase):
                 etiqueta = str(paso.get("label") or flowctl.PROCESSORS[tipo].get("label", tipo))
                 grafo = flowctl.add_node(grafo, tipo, str(paso.get("after") or ""), etiqueta,
                                          paso.get("config") or {}, paso.get("feed") or {})
-            etiqueta_destino = str(destino.get("label") or "Destino")
-            grafo["nodes"].append(flowctl.target_node(etiqueta_destino, plantilla, 480, 120))
-            if destino.get("after"):
-                grafo = flowctl.connect(grafo, str(destino["after"]), etiqueta_destino)
+            for i, (destino, plantilla) in enumerate(zip(destinos, plantillas, strict=True)):
+                etiqueta_destino = str(destino.get("label") or "Destino")
+                grafo["nodes"].append(flowctl.target_node(etiqueta_destino, plantilla, 480, 120 + 140 * i))
+                if destino.get("after"):
+                    grafo = flowctl.connect(grafo, str(destino["after"]), etiqueta_destino)
             res = remoto.push_graph(nuevo, grafo)
         except Exception:
             # la app ya existe: si algo falla no se queda un flujo a medias en el espacio
@@ -173,7 +187,8 @@ class FlowTools(ToolsBase):
                 remoto.discard(nuevo.app_id)
             raise
         codes = [v.get("code") for v in res.validity.get("nodesConstraintViolations") or []]
-        sin_conectar = "" if destino.get("after") else " destino sin conectar"
+        sin_conectar = "".join(f" destino sin conectar: {d.get('label') or 'Destino'}"
+                               for d in destinos if not d.get("after"))
         return (f"{nombre}: {nuevo.app_id} -> {res.validity.get('status')}"
                 + (f" {codes}" if codes else "") + f" ({len(grafo['nodes'])} nodos)" + sin_conectar)
 

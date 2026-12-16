@@ -106,72 +106,70 @@ def test_impala_writer_sustituye_tabla_y_fuente_por_variables():
     assert _valor(bloques, "p_source") == "lib://Espacio:DataFiles/x.csv"
     script = _valor(bloques, "Script")
     assert "SET vTable = '{ $.p_table }';" in script
-    assert "LOAD * FROM [{ $.p_source }]" in script
+    assert "SET vFile = '{ $.p_source }';" in script
     assert "DROP TABLE IF EXISTS" in script
 
 
 def _dataflow_to_impala(**extra):
-    params = {"app": A, "dataflow_app": "c" * 24, "connection": "Espacio de prueba:Conexion Impala",
-              "table": "emu_demo_trx", "source": "lib://Espacio:DataFiles/x.csv", **extra}
+    params = {"app": A, "dataflow": "emu_ventas", "connection": "Espacio de prueba:Conexion Impala",
+              "summary": "lib://Espacio:DataFiles/emu_ventas_a_impala_resumen.csv", **extra}
     return at.plantilla("dataflow_to_impala", params)
 
 
-def test_dataflow_to_impala_recarga_el_flujo_antes_de_escribir_y_deja_el_modo_configurable():
-    bloques = at.build_workspace(_dataflow_to_impala(mode="truncate"))["blocks"]
+def test_dataflow_to_impala_busca_el_flujo_lee_sus_archivos_y_escribe_con_modo_configurable():
+    bloques = at.build_workspace(_dataflow_to_impala())["blocks"]
     nombres = [b["name"] for b in bloques]
-    assert nombres.index("DoReloadDataflow") < nombres.index("setLoadScript") < nombres.index("DoReload")
-    assert _valor(bloques, "p_mode") == "truncate"
+    orden = ["buscarDataflow", "GetLoadScript", "Archivos", "DoReloadDataflow", "setLoadScript", "DoReload"]
+    assert [nombres.index(n) for n in orden] == sorted(nombres.index(n) for n in orden)
+    assert _valor(bloques, "p_mode") == "replace" and _valor(bloques, "p_database") == "default"
     script = _valor(bloques, "Script")
-    assert "SET vMode = '{ $.p_mode }';" in script
-    assert "SET vTable = '{ $.p_table }';" in script
-    assert "CREATE TABLE IF NOT EXISTS" in script and "TRUNCATE TABLE" in script and "DROP TABLE IF EXISTS" in script
-    assert _entrada(_bloque(bloques, "DoReloadDataflow"), at.ENTRADA_RELOAD_APP) == "{ $.p_dataflow_app }"
+    assert "SET vFiles = '{ $.Archivos }';" in script and "SET vMode = '{ $.p_mode }';" in script
+    assert "SET vTables = '{ $.p_tables }';" in script and "SET vDataflow = '{ $.p_dataflow }';" in script
+    assert _entrada(_bloque(bloques, "DoReloadDataflow"), at.ENTRADA_RELOAD_APP) == "{ $.DataflowApp }"
+    assert _entrada(_bloque(bloques, "buscarDataflow"), at.ENTRADA_RAW_QUERY)[2] == {
+        "key": "name", "value": "{ $.p_dataflow }"}
+
+
+def test_dataflow_to_impala_las_ramas_no_avisan_con_un_mensaje():
+    ws = at.build_workspace(_dataflow_to_impala())
+    bloques = ws["blocks"]
+    cond = _bloque(bloques, "si_dataflow")
+    aviso = next(b for b in bloques if b["id"] == cond["childFalseId"])
+    assert aviso["name"] == "aviso_si_dataflow" and aviso["childId"] is None
+    assert "{ $.p_dataflow }" in aviso["inputs"][0]["value"]
 
 
 def test_dataflow_to_impala_script_pasa_la_guarda_de_sql():
     from emulator import policy
-    from emulator.impala import writer_script
-    policy.check_sql(writer_script("S:C", "emu_t", "lib://S:DataFiles/x.csv", mode="truncate", table_var=True, mode_var=True))
+    from emulator.impala import pipeline_writer_script
+    policy.check_sql(pipeline_writer_script("S:C", "lib://S:DataFiles/x.csv", "lib://S:DataFiles/emu_r.csv"))
 
 
-def test_dataflow_to_impala_varios_destinos_y_esquemas():
-    destinos = json.dumps([{"table": "emu_a", "source": "lib://S:DataFiles/a.csv", "mode": "truncate"},
-                           {"table": "emu_b", "source": "lib://S:DataFiles/b.csv", "database": "analitica"}])
-    steps = at.plantilla("dataflow_to_impala", {"app": A, "dataflow_app": "c" * 24, "connection": "S:C", "targets": destinos})
-    bloques = at.build_workspace(steps)["blocks"]
-    assert _valor(bloques, "p_table_1") == "emu_a" and _valor(bloques, "p_table_2") == "emu_b"
-    assert _valor(bloques, "p_mode_1") == "truncate" and _valor(bloques, "p_mode_2") == "append"
-    assert _valor(bloques, "p_database_1") == "default" and _valor(bloques, "p_database_2") == "analitica"
-    script = _valor(bloques, "Script")
-    assert script.count("SET vTable = ") == 2 and "SET vDb = '{ $.p_database_2 }';" in script
-    assert "[{ $.p_source_1 }]" in script and "[{ $.p_source_2 }]" in script
-    assert "`$(vDb)`.`$(vTable)`" in script
-    # cada bloque usa tablas internas propias (reutilizar las del anterior rompe la recarga en Qlik)
-    assert "[dfemu_1_src]" in script and "[dfemu_2_src]" in script and "[dfemu_src]" not in script
+def test_valida_valor_de_dataflow_tablas_y_resumen():
+    with pytest.raises(SafetyError):
+        at._valida_valor("dataflow", "ventas")
+    with pytest.raises(ValueError):
+        at._valida_valor("dataflow", "emu_a'b")
+    with pytest.raises(SafetyError):
+        at._valida_valor("tables", "x=ventas")
+    with pytest.raises(ValueError):
+        at._valida_valor("summary", "lib://S:DataFiles/r.csv")
+    assert at._valida_valor("tables", "a=emu_x|b=emu_y") == "a=emu_x|b=emu_y"
 
 
-def test_dataflow_to_impala_rechaza_destinos_mal_formados():
-    base = {"app": A, "dataflow_app": "c" * 24, "connection": "S:C"}
-    for malo in ("no es json", "[]", json.dumps([{"table": "emu_a"}]),
-                 json.dumps([{"table": "ventas", "source": "lib://S:DataFiles/a.csv"}])):
-        with pytest.raises((ValueError, SafetyError)):
-            at.plantilla("dataflow_to_impala", {**base, "targets": malo})
-    with pytest.raises(ValueError, match="targets"):
-        at.plantilla("dataflow_to_impala", {**base, "targets": json.dumps([{"table": "emu_a", "source": "lib://S:D/a.csv"}]),
-                                            "table": "emu_a"})
-
-
-def test_set_params_valida_modo_esquema_y_tabla_numerados():
-    for k, v in (("mode_2", "upsert"), ("database_1", "a;b"), ("table_2", "ventas")):
+def test_set_params_valida_modo_y_base():
+    for k, v in (("mode", "upsert"), ("database", "a;b")):
         with pytest.raises((ValueError, SafetyError)):
             at._valida_valor(k, v)
 
 
-def test_dataflow_to_impala_rechaza_modo_y_tabla_invalidos():
+def test_dataflow_to_impala_rechaza_modo_flujo_y_parametros_viejos():
     with pytest.raises(ValueError, match="modo no válido"):
         _dataflow_to_impala(mode="upsert")
     with pytest.raises(SafetyError):
-        _dataflow_to_impala(table="ventas")
+        _dataflow_to_impala(dataflow="ventas")
+    with pytest.raises(ValueError, match="parámetros admitidos"):
+        _dataflow_to_impala(table="emu_x")
 
 
 def test_dataflow_retarget_reescribe_el_script_de_la_app_y_recarga():
