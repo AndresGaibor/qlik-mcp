@@ -8,6 +8,10 @@ secretos. Este documento dice qué se garantiza, qué no, y cómo reportar un fa
 
 - **Una sola puerta al tenant.** Toda llamada pasa por `emulator/bridge.py`. Las escrituras exigen
   `--apply` (o `DFEMU_MCP_APPLY=1` en el MCP); sin ello, simulan.
+- **El instalador verifica lo que instala.** Compara el SHA-256 del wheel con `checksums.txt` del release y
+  se niega a instalar si no coincide.
+- **`dfemu mcp setup` solo toca su entrada.** Escribe o quita la entrada `dfemu` de cada cliente, guarda una
+  copia `.bak-dfemu` la primera vez y no edita un JSON con comentarios (JSONC).
 - **Solo objetos `emu_*`.** Antes de escribir, `Bridge._authorize` comprueba el nombre y el espacio:
   apps, flujos, tareas, automatizaciones y archivos con otro nombre se rechazan con `SafetyError`.
   Una tarea solo arranca si **todos** los `STORE` de su script escriben en `emu_*`.

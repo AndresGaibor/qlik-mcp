@@ -1,145 +1,179 @@
-# qlik-mcp
+<div align="center">
 
-Servidor MCP para que tu agente consulte Qlik Cloud, revise Data Flows, traduzca scripts a SQL y trabaje con apps y automatizaciones. También puedes emular flujos `.dfw` con DuckDB sin conectar un tenant. El paquete y el comando se llaman **`dfemu`**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg">
+  <img src="docs/media/logo-light.svg" alt="Qlik MCP" width="360">
+</picture>
 
-## Conectar un agente
+**Deja que tu asistente de IA consulte Qlik Cloud, construya Data Flows, traduzca scripts y emule flujos `.dfw` en local.**
 
-Necesitas Git y Python 3.11 o superior. Desde una terminal:
+[![tests](https://github.com/AndresGaibor/qlik-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/AndresGaibor/qlik-mcp/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/AndresGaibor/qlik-mcp)](https://github.com/AndresGaibor/qlik-mcp/releases)
+[![Licencia MIT](https://img.shields.io/badge/licencia-MIT-green.svg)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
+![Windows · Linux · macOS](https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-lightgrey)
+
+[Instalar](#instalación) · [Desinstalar](#desinstalar-o-desactivar) · [Qué puedes pedirle](#qué-puedes-pedirle) · [Cómo funciona](#cómo-funciona) · [Seguridad](#seguridad) · [Documentación](#documentación)
+
+</div>
+
+**Qlik MCP** es un servidor [MCP](https://modelcontextprotocol.io/) local para Claude, GitHub Copilot, Cursor, Codex y Gemini. Su asistente lee Qlik Cloud, construye y edita Data Flows, valida y recarga apps de Qlik script, opera Automate y traduce scripts a SQL de DuckDB; también emula flujos `.dfw` sin conectar un tenant. El paquete y el comando se llaman **`dfemu`**.
+
+Todo corre en tu equipo. La API key de Qlik se queda en el contexto de la CLI de Qlik (`~/.qlik`): ni el servidor ni el repositorio la guardan.
+
+## Instalación
+
+Necesitas **Python 3.11 o superior**. Una línea:
+
+**Windows (PowerShell)**
+
+```powershell
+irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.ps1 | iex
+```
+
+**Linux y macOS**
+
+```bash
+curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.sh | sh
+```
+
+El instalador crea un entorno en `~/.dfemu`, descarga el `.whl` del release, **comprueba su SHA-256** contra `checksums.txt` (si no coincide, no instala) y configura los clientes MCP que detecte.
+
+Reinicia tu cliente y pídele:
+
+> Ejecuta `dfemu_guide` con `mode: overview`.
+
+Para **actualizar**, vuelve a ejecutar el instalador.
+
+<details>
+<summary><b>Clientes que configura</b></summary>
+
+| Cliente | `--client` | Verificación |
+| --- | --- | --- |
+| Claude Code | `claude-code` | Probado con el cliente real |
+| Claude Desktop | `claude-desktop` | Formato según su documentación |
+| GitHub Copilot (VS Code) | `vscode` | Formato según su documentación |
+| GitHub Copilot CLI | `copilot` | Formato según su documentación |
+| Cursor | `cursor` | Formato según su documentación |
+| Codex CLI | `codex` | Formato según su documentación |
+| Gemini CLI | `gemini` | Formato según su documentación |
+
+```bash
+dfemu mcp setup --dry-run                # ver qué haría, sin escribir nada
+dfemu mcp setup --client cursor,vscode   # solo algunos clientes
+dfemu mcp setup --read-only              # el servidor no escribe ni ejecuta en el tenant
+dfemu mcp remove                         # quitar la entrada de los clientes
+```
+
+Solo se toca la entrada `dfemu`; el resto de tu configuración queda igual. La primera vez se guarda una copia `.bak-dfemu` y un JSON con comentarios (JSONC) no se edita. Configuración manual de cada cliente: [docs/INSTALACION-CLIENTES.md](docs/INSTALACION-CLIENTES.md).
+
+</details>
+
+<details>
+<summary><b>Plugin de Claude Code</b></summary>
+
+Con `dfemu` instalado y en el PATH, el plugin añade la skill que enseña a usar el servidor y lo registra:
+
+```
+/plugin marketplace add AndresGaibor/qlik-mcp
+/plugin install qlik-mcp@qlik-mcp
+```
+
+> [!WARNING]
+> Si el instalador ya registró `dfemu` en Claude Code, ejecuta antes `dfemu mcp remove --client claude-code` para no duplicarlo.
+
+</details>
+
+<details>
+<summary><b>Conectar Qlik Cloud</b></summary>
+
+Sin tenant ya funcionan la guía, la traducción de scripts, el emulador y la documentación. Para leer y escribir en Qlik Cloud:
+
+```bash
+dfemu setup               # CLI de Qlik 4.0.0 (SHA-256 verificado), API key con getpass y espacio de pruebas
+dfemu doctor --online     # comprueba credenciales y permisos con una lectura mínima
+```
+
+`setup` instala la CLI oficial si falta, crea el contexto pidiendo la URL del tenant y la API key (se escribe sin mostrarse) y fija el espacio de pruebas y el flujo base en `dfemu.local.json`, que git ignora. Es repetible: lo que ya funciona se salta. Para generar la clave: Qlik Cloud, perfil, Configuración, Claves de API (el administrador debe haberlas habilitado).
+
+**No pegues la API key en el chat ni en la configuración MCP.** Solo se escriben objetos `emu_*` del espacio de pruebas. En Windows con control de aplicaciones puede hacer falta un `qlik.exe` firmado: apartado 10 bis de [los hallazgos](docs/banco-de-pruebas/01-hallazgos-api-qlik.md).
+
+</details>
+
+<details>
+<summary><b>Instalar a mano o desde el código</b></summary>
+
+Con el wheel del release:
+
+```bash
+python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install dfemu-X.Y.Z-py3-none-any.whl           # el .whl del release
+dfemu mcp setup
+```
+
+Desde el código:
 
 ```bash
 git clone https://github.com/AndresGaibor/qlik-mcp.git
 cd qlik-mcp
-python -m venv .venv
+python -m venv .venv && . .venv/bin/activate
+pip install -e .
+python -m emulator mcp setup
 ```
 
-En **PowerShell**:
+`python -m emulator` es el mismo CLI que `dfemu` (útil en Windows cuando el comando no está en el PATH). Fuera de una copia del repositorio, `dfemu_docs_search`, `dfemu_battery_*`, `dfemu_coverage` y `dfemu_docs_check` no están disponibles. `dfemu doctor` diagnostica el entorno; detalle en [docs/OPERACION.md](docs/OPERACION.md).
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m emulator mcp --list
-(Resolve-Path .\.venv\Scripts\python.exe).Path
-```
+</details>
 
-En **Linux o macOS**:
+## Desinstalar o desactivar
+
+Para quitar el servidor de los clientes sin borrar nada más:
 
 ```bash
-.venv/bin/python -m pip install -e .
-.venv/bin/python -m emulator mcp --list
-echo "$PWD/.venv/bin/python"
+dfemu mcp remove
 ```
 
-El último comando muestra la **ruta absoluta** que debes usar en lugar de `C:/ruta/qlik-mcp/.venv/Scripts/python.exe`. En JSON y TOML usa `/` también en Windows. El cliente arranca el servidor por stdio; no hay que abrir puertos ni dejar una terminal abierta.
+Para desinstalar por completo (clientes, PATH y `~/.dfemu`):
 
-### Claude Code, Claude Desktop, Cursor y Gemini CLI
-
-Añade `dfemu` a `mcpServers` sin sustituir otros servidores. Usa `.mcp.json` en el proyecto para Claude Code, `claude_desktop_config.json` para Claude Desktop, `.cursor/mcp.json` para Cursor o `~/.gemini/settings.json` para Gemini CLI.
-
-```json
-{
-  "mcpServers": {
-    "dfemu": {
-      "command": "C:/ruta/qlik-mcp/.venv/Scripts/python.exe",
-      "args": ["-m", "emulator", "mcp"],
-      "env": {
-        "DFEMU_MCP_ALLOW_WRITE": "0",
-        "DFEMU_MCP_ALLOW_EXECUTE": "0"
-      }
-    }
-  }
-}
+```powershell
+irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/uninstall.ps1 | iex
 ```
 
-### VS Code con GitHub Copilot
-
-En `.vscode/mcp.json` usa el mismo JSON, cambia `mcpServers` por `servers` y añade `"type": "stdio"` dentro de `dfemu`, junto a `command`.
-
-### Codex
-
-En `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.dfemu]
-command = "C:/ruta/qlik-mcp/.venv/Scripts/python.exe"
-args = ["-m", "emulator", "mcp"]
-
-[mcp_servers.dfemu.env]
-DFEMU_MCP_ALLOW_WRITE = "0"
-DFEMU_MCP_ALLOW_EXECUTE = "0"
+```bash
+curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/uninstall.sh | sh
 ```
 
-### Primera conversación
+Pide confirmación; `DFEMU_YES=1` la omite y `DFEMU_KEEP_STATE=1` conserva `dfemu.local.json`, `out/` y el estado del MCP. Solo borra una carpeta creada por el instalador. La API key sigue en el contexto de la CLI de Qlik (`~/.qlik`): revócala en Qlik Cloud si ya no la usas.
 
-Reinicia el cliente y pídele, sin configurar credenciales:
-
-> Ejecuta `dfemu_guide` con `mode: overview` y `dfemu_doctor` con `online: false`. Resume las tareas disponibles y qué falta para conectar Qlik. No escribas ni ejecutes nada en el tenant.
-
-Si aparece el mapa de tareas, el servidor responde. Si no aparece `dfemu`, comprueba la ruta de Python y repite `mcp --list` con ese intérprete. Para conectar Qlik, activa el entorno (`.\.venv\Scripts\Activate.ps1` o `source .venv/bin/activate`), sigue [Primeros pasos](#primeros-pasos) y comprueba `dfemu doctor --online`. Usa la misma cuenta del sistema que ejecuta el cliente. **No pegues la API key en el chat ni en la configuración MCP.**
-
-Puedes guardar esta instrucción en las reglas de tu agente:
-
-> Lee `dfemu://skill/qlik-cloud-mcp` si tienes acceso a recursos MCP. Consulta `dfemu_guide` y busca antecedentes con `dfemu_knowledge_search`. Para tareas remotas, revisa `dfemu_inventory` antes de elegir objetos. Prefiere la API. Presenta el plan y pide autorización antes de modificar, recargar o borrar.
-
-Ejemplos con el tenant conectado:
+## Qué puedes pedirle
 
 - «Lista los flujos visibles y dime cuáles puedo editar en el espacio de pruebas».
+- «Construye un Data Flow `emu_ventas` que una `clientes` y `pedidos`, agregue por ciudad y escriba un QVD; valídalo y recárgalo».
+- «Traduce este script de Qlik a SQL de DuckDB y explica qué no entiendes».
 - «Revisa las últimas ejecuciones de esta automatización y explica el primer fallo sin relanzarla».
 
-**Permisos:** los ejemplos bloquean escrituras y ejecuciones. El servidor las permite por defecto si omites esas variables. Para habilitar una categoría, cambia solo su valor a `"1"` y reinicia el cliente. Las ejecuciones requieren `confirm: true`. El borrado y el control de Chrome están desactivados por defecto. Trabaja con objetos `emu_*` del espacio de pruebas. Consulta [permisos y simulación](docs/OPERACION.md) y el [catálogo MCP](docs/MCP.md).
+| Área | Qué hace el asistente |
+| --- | --- |
+| **Data Flow** | Construye, clona, edita, valida y recarga flujos; busca plantillas por processor. |
+| **Qlik script** | Lee, copia, valida, recarga y consulta apps; genera pivotes; traduce a SQL de DuckDB. |
+| **Automate** | Crea desde plantillas o secuencias de recargas, parametriza, ejecuta y consulta resultados. |
+| **Archivos y conexiones** | Lista conexiones (sin secretos) y DataFiles; sube, previsualiza y descarga archivos `emu_`. |
+| **Emulador local** | Ejecuta `.dfw` en DuckDB, compara contra el tenant y mide la cobertura del corpus. |
 
-Para **actualizar**, ejecuta `git pull --ff-only` y repite la instalación en el entorno. Para **desactivar**, elimina solo la entrada `dfemu` y su configuración de entorno, y reinicia el cliente.
+## Cómo funciona
 
-## Primeros pasos
-
-Requisitos: Python 3.11 o superior (se prueba con 3.12; el mínimo lo fija DuckDB 2). Para solo emular y traducir en local no hace falta tenant; para comparar contra Qlik Cloud hace falta una API key.
-
-```
-pip install -e .          # instala el comando `dfemu` (o: pip install -r requirements.txt y usar python -m emulator.cli)
-dfemu setup
-```
-
-Todo lo que aparece abajo como `python -m emulator.cli X` también se puede escribir `dfemu X` o `python -m emulator X` (útil en Windows cuando el comando no está en el PATH). El proyecto se instala en modo editable: las rutas (`data/`, `samples/`, `dfemu.local.json`) son las de este repositorio.
-
-`setup` deja todo listo y pide solo lo que falta:
-
-1. **CLI de Qlik.** Si no hay una `qlik` que funcione, ofrece descargar la versión 4.0.0 oficial de `github.com/qlik-oss/qlik-cli` en `.tools/qlik/`, verificando su SHA-256 contra el archivo de checksums del release. Con `--yes` no pregunta. En Windows con una política de control de aplicaciones puede hacer falta un `qlik.exe` firmado: ver el apartado 10 bis de `docs/banco-de-pruebas/01-hallazgos-api-qlik.md`.
-2. **Contexto y API key.** Si la CLI no autentica, pide la URL del tenant y la API key (se escribe sin mostrarse) y crea el contexto. Para generar la clave: Qlik Cloud, perfil, Configuración, Claves de API (el administrador debe haberlas habilitado). La clave **solo se guarda en el contexto de la CLI** (carpeta `.qlik` de tu usuario), nunca en este repositorio; mientras corre `qlik context create` es visible en la lista de procesos de tu equipo. Si se filtra, revócala en el tenant y ejecuta `setup` otra vez.
-3. **Espacio y flujo base.** Lista los espacios y los flujos del tenant para que elijas dónde puede escribir el banco de pruebas (solo objetos `emu_`) y qué flujo se clona. Se guarda en `dfemu.local.json`, que git ignora. Se pueden pasar `--space` y `--base-app` para no preguntar.
-
-Ejecutarlo de nuevo es seguro: lo que ya funciona se salta.
-
-Después, `python -m emulator.cli --help` lista los comandos; los que escriben en el tenant simulan salvo que se pase `--apply`. Las pruebas locales (`python -m pytest`) no necesitan tenant ni red.
-
-- Para crear un cliente OAuth (opcional, solo si se quiere probar `import`/`export` de `.dfw`): `docs/banco-de-pruebas/02-guia-oauth.md`.
-
-## Instalarlo fuera del repositorio
-
-El release adjunta el wheel, así que no hace falta clonar nada para usarlo:
-
-```
-python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install dfemu-1.0.0-py3-none-any.whl         # el .whl del release
-dfemu --version
-dfemu doctor                                     # entorno: Python, paquete, CLI, contexto, espacio, corpus
+```mermaid
+flowchart LR
+    C["Cliente MCP<br/>(Claude, Copilot, Cursor…)"] -- stdio --> M["dfemu mcp"]
+    M --> Q["CLI qlik"] --> A["APIs de Qlik Cloud"]
+    M --> E["Emulador DuckDB"] --> D[".dfw locales"]
 ```
 
-`doctor` sale con `1` si falta algo que rompe el uso y nombra cómo arreglarlo; `--online` añade una lectura mínima del tenant. El paquete publica `py.typed`, así que también se puede importar (`from emulator import runner`). Versión, actualización, variables de entorno, códigos de salida y qué hacer cuando el tenant falla: [docs/OPERACION.md](docs/OPERACION.md). Cómo reportar un problema de seguridad: [SECURITY.md](SECURITY.md).
+El cliente arranca `dfemu mcp` por stdio (JSON-RPC, sin puertos). Las llamadas al tenant pasan por la CLI oficial de Qlik con el contexto del usuario; el emulador y el traductor trabajan en local.
 
-## Orquestación
+`dfemu mcp setup` anuncia el preset `agent`: unas 40 herramientas de uso diario, en lugar de las ~80 del catálogo. Lo demás se alcanza con `dfemu_search` (buscar), `dfemu_describe` (esquema y permisos) y `dfemu_execute` (llamar por nombre con los mismos permisos que una llamada directa). Detalle en [docs/MCP.md](docs/MCP.md#presets-y-descubrimiento).
 
-`python -m emulator.cli task` programa, encadena, arranca y borra tareas de recarga con la API `scheduling` de Qlik. Solo actúa sobre apps `emu_` del espacio de pruebas, y una tarea no arranca si su script escribe en un archivo que no sea `emu_`. Ejemplo:
-
-```
-python -m emulator.cli task schedule APP --name emu_diaria --recurrence "RRULE:FREQ=DAILY;BYHOUR=3;BYMINUTE=0;BYSECOND=0" --timezone America/Bogota --enable --apply
-python -m emulator.cli task chain OTRA_APP --name emu_despues --after ID_TAREA --on succeeded --enable --apply
-python -m emulator.cli task runs ID_TAREA
-python -m emulator.cli task enable ID_TAREA --apply   # una tarea deshabilitada no se puede arrancar
-```
-
-Sin `--apply` solo simula. Detalles y trampas (tareas deshabilitadas, destinos de Google Drive) en el apartado 10 ter del documento de hallazgos.
-
-`python -m emulator.cli reload APP` recarga una app `emu_` (acepta el id o el nombre del flujo) y sigue el estado `QUEUED → RELOADING → SUCCEEDED/FAILED`, mostrando la linea util del log cuando falla. Igual que el resto, simula sin `--apply`.
-
-## Alcance y límites del control por API
+### Alcance y límites del control por API
 
 El MCP funciona sin Chrome, CDP ni una pestaña abierta. Mantén `DFEMU_MCP_ALLOW_UI=0`.
 **No hay un porcentaje global de control de Qlik**: la cobertura de pruebas de Python no mide las
@@ -151,7 +185,25 @@ funciones del producto. Estos son los límites conocidos y las alternativas disp
 | Automate | Crear desde un workspace, una plantilla o una secuencia de recargas. Parametrizar, ejecutar y consultar el resultado. | No se han verificado todos los bloques y conectores. No crea conexiones ni credenciales. Una automatización puede terminar aunque falle una recarga interna. |
 | Qlik Script | Leer, copiar, sustituir texto, validar, recargar y consultar resultados en el motor de Qlik. Generar un pivote con columnas conocidas mediante `dfemu_script_pivot`. | El pivote generado es código, no un nodo visual. Validar sintaxis no comprueba los datos. El traductor local a DuckDB no reproduce todo el motor ni ejecuta nodos Script. |
 
-### Qué se ha medido
+## Seguridad
+
+El permiso lo aplica el servidor, no el asistente:
+
+| Riesgo | Por defecto | Cómo cambiarlo |
+| --- | --- | --- |
+| Lectura y local | permitido | — |
+| Escritura | permitida, solo `emu_*` | `DFEMU_MCP_ALLOW_WRITE=0` la bloquea |
+| Ejecución (recargas, runs) | permitida con `confirm: true` | `DFEMU_MCP_ALLOW_EXECUTE=0` la bloquea |
+| Borrado | **bloqueado** | `DFEMU_MCP_ALLOW_DESTRUCTIVE=1`, y aun así exige `confirm: true` |
+| Control de Chrome | **bloqueado** | `DFEMU_MCP_ALLOW_UI=1` |
+
+- Toda escritura se limita a objetos `emu_*` del espacio de pruebas; la política vive en `dfemu.local.json` (git la ignora). Las conexiones y credenciales nunca se crean desde el MCP.
+- La auditoría (`.dfemu-mcp/audit.jsonl`) guarda herramienta, riesgo, resultado y duración, **nunca los argumentos**. Los errores salen sin el host del tenant, URLs ni claves.
+- El instalador verifica el SHA-256 del wheel y el instalador de clientes solo toca su entrada.
+
+Más en [SECURITY.md](SECURITY.md).
+
+## Estado del proyecto
 
 La [batería de procesadores](scripts/processor_coverage.py) contiene casos para **20 de 24 tipos
 (83,3 %)**. Cuenta tipos con al menos un caso, no variantes ni ejecuciones exitosas. Faltan casos
@@ -169,19 +221,41 @@ estado de Automate. El caso usa `Sum` y dos columnas de texto explícitas.
 
 Las recargas en el tenant tienen coste. Las pruebas locales no necesitan una cuenta de Qlik.
 
+## Documentación
+
+| Quieres… | Lee |
+| --- | --- |
+| Conectar tu cliente a mano o resolver un problema de instalación | [docs/INSTALACION-CLIENTES.md](docs/INSTALACION-CLIENTES.md) |
+| Ver todas las herramientas, permisos, presets y recetas por API | [docs/MCP.md](docs/MCP.md) |
+| Operar, configurar y actualizar `dfemu` | [docs/OPERACION.md](docs/OPERACION.md) |
+| Saber qué se midió contra Qlik Cloud | [docs/banco-de-pruebas/01-hallazgos-api-qlik.md](docs/banco-de-pruebas/01-hallazgos-api-qlik.md) |
+| Ver qué traduce el traductor de scripts | [docs/banco-de-pruebas/05-cobertura-script.md](docs/banco-de-pruebas/05-cobertura-script.md) |
+| Conocer lo que la interfaz hace y la API no | [docs/banco-de-pruebas/07-limitaciones-ui.md](docs/banco-de-pruebas/07-limitaciones-ui.md) |
+| Probar escenarios de Automate | [docs/banco-de-pruebas/08-automate.md](docs/banco-de-pruebas/08-automate.md) |
+| Contribuir | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Reportar una vulnerabilidad | [SECURITY.md](SECURITY.md) |
+| Ver qué cambia entre versiones | [CHANGELOG.md](CHANGELOG.md) |
+
 ## Desarrollo
 
 - Reglas, entorno y qué se espera de un cambio: [CONTRIBUTING.md](CONTRIBUTING.md).
 - `python scripts/quality.py` es la puerta de calidad y es lo que corre el CI: `ruff check .` (defectos),
   `mypy` (tipos, estrictez gradual) y la suite. Con `--fast` se salta las pruebas y con `--fix` aplica los
   arreglos seguros de `ruff`. El utillaje se instala con `pip install -e .[dev]`.
+- `python scripts/bundle_assets.py --check` comprueba que las copias de skills y docs que viajan en el wheel
+  (`emulator/assets`) están al día; sin `--check` las actualiza.
 - `python scripts/test_coverage.py --check --min 90` es lo que exige el CI (piso de 90 % de cobertura,
   `mypy` con `warn_return_any` y todo `emulator/*` anotado).
-- `python scripts/test_coverage.py` corre las pruebas con `pytest-cov` y publica la cifra en el bloque
-  `<!-- tests:inicio -->
+- `python scripts/test_coverage.py` corre las pruebas con `pytest-cov` y publica la cifra en este bloque:
+
+<!-- tests:inicio -->
 | cobertura de pruebas | valor |
 | --- | --- |
-| lineas de `emulator/` | 92.1 % |
-| lineas cubiertas | 3763 de 4085 |
-| modulos con menos cobertura | `__main__.py` (0.0 %), `__init__.py` (80.0 %), `setup.py` (85.3 %) |
+| lineas de `emulator/` | 88.6 % |
+| lineas cubiertas | 6390 de 7212 |
+| modulos con menos cobertura | `__main__.py` (0.0 %), `__main__.py` (0.0 %), `batches.py` (34.2 %) |
 <!-- tests:fin -->
+
+## Licencia
+
+MIT © 2026 Andres Gaibor.

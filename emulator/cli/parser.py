@@ -98,6 +98,16 @@ def build_parser() -> argparse.ArgumentParser:
     mc = sub.add_parser("mcp", help="servidor MCP (stdio): herramientas para asistentes, permisos por riesgo y auditoria")
     mc.add_argument("--list", action="store_true", help="lista las herramientas con su riesgo y sale")
     mc.add_argument("--markdown", action="store_true", help="tabla del catalogo en Markdown (la de docs/MCP.md)")
+    ms = mc.add_subparsers(dest="mcp_action")  # sin accion: sirve el servidor, como siempre
+    mset = ms.add_parser("setup", help="configura el servidor en los clientes MCP detectados "
+                                       "(Claude, Copilot, Cursor, Codex, Gemini)")
+    mset.add_argument("--client", help="clientes separados por comas (por omision, los detectados)")
+    mset.add_argument("--filter", default="agent", help="DFEMU_MCP_FILTER del servidor (por omision agent)")
+    mset.add_argument("--read-only", action="store_true", help="el servidor no escribe ni ejecuta en el tenant")
+    mset.add_argument("--dry-run", action="store_true", help="muestra que haria sin escribir nada")
+    mrem = ms.add_parser("remove", help="quita el servidor de los clientes MCP")
+    mrem.add_argument("--client", help="clientes separados por comas (por omision, los detectados)")
+    mrem.add_argument("--dry-run", action="store_true", help="muestra que haria sin escribir nada")
     sc = sub.add_parser("script", help="lee, escribe y valida el script de una app")
     scs = sc.add_subparsers(dest="action", required=True)
     scg = scs.add_parser("get", help="imprime el script actual de la app (lectura)")

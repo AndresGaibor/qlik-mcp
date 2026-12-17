@@ -9,11 +9,27 @@ de seguridad están en [`SECURITY.md`](../SECURITY.md); lo medido contra Qlik, e
 Requisitos: **Python 3.11 o superior** (3.12 recomendado; el mínimo lo fija DuckDB 2) y, para hablar
 con el tenant, la CLI oficial `qlik` (la instala `dfemu setup` verificando su SHA-256).
 
+**Con el instalador** (deja `dfemu` en `~/.dfemu` y configura los clientes MCP detectados):
+
+```powershell
+irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.ps1 | iex   # Windows
+```
+
+```bash
+curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.sh | sh   # Linux y macOS
+```
+
+Verifica el SHA-256 del wheel contra `checksums.txt` del release y no instala si no coincide. Variables y
+detalle: [`INSTALACION-CLIENTES.md`](INSTALACION-CLIENTES.md).
+
+**A mano**, con el wheel del release:
+
 ```bash
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install dfemu-1.0.0-py3-none-any.whl          # wheel del release
 dfemu --version
 dfemu doctor                                      # antes de tocar el tenant
+dfemu mcp setup                                   # configura los clientes MCP detectados
 ```
 
 Desde una copia del repositorio (desarrollo):
@@ -35,6 +51,7 @@ puede definir por entorno, que es lo que gana en un despliegue.
 
 | Variable | Por omisión | Para qué |
 |---|---|---|
+| `DFEMU_HOME` | el repositorio en una copia de trabajo; si no, `~/.dfemu` | carpeta de estado: `dfemu.local.json`, `.tools/qlik`, `out/` y `.dfemu-mcp/` |
 | `DFEMU_SPACE_ID` | — (obligatoria para escribir) | espacio de pruebas; solo se escribe en objetos `emu_` |
 | `DFEMU_BASE_APP` | marcador interno | app del flujo base que se clona y valida |
 | `DFEMU_QLIK` | autodetección | ruta al `qlik.exe` firmado (Windows con control de aplicaciones) |
@@ -46,7 +63,8 @@ puede definir por entorno, que es lo que gana en un despliegue.
 | `DFEMU_MCP_APPLY` | `1` | `0` deja todas las escrituras del MCP en simulacro |
 | `DFEMU_MCP_ALLOW_WRITE` / `DFEMU_MCP_ALLOW_EXECUTE` / `DFEMU_MCP_ALLOW_DESTRUCTIVE` | `1` / `1` / `0` | permisos del servidor MCP |
 | `DFEMU_MCP_ALLOW_UI` | `0` | `1` permite acciones sobre la pestaña de Chrome atada con `playwright-cli` |
-| `DFEMU_MCP_STATE_DIR` | `.dfemu-mcp` | carpeta de auditoría, conocimiento local y lotes |
+| `DFEMU_MCP_FILTER` | vacío (todas) | herramientas que anuncia el servidor: `agent`, `all`, `prefijo_*` o nombres exactos; `dfemu mcp setup` escribe `agent` |
+| `DFEMU_MCP_STATE_DIR` | `<DFEMU_HOME>/.dfemu-mcp` | carpeta de auditoría, conocimiento local y lotes |
 | `S3_ENDPOINT`, `S3_KEY`, `S3_SECRET` | — | destino S3/MinIO real con `--s3` |
 
 La política de escritura del MCP y de los módulos remotos vive en `dfemu.local.json` (ignorado por git):
@@ -94,6 +112,9 @@ un estado raro. Si una escritura falla por algo transitorio, se relanza el coman
 
 ## 6. Actualización
 
+Con el instalador, vuelve a ejecutarlo: descarga el wheel más reciente, lo verifica y lo instala sobre el
+entorno de `~/.dfemu`. A mano:
+
 ```bash
 pip install --upgrade dfemu-<nueva>-py3-none-any.whl
 dfemu --version
@@ -111,12 +132,15 @@ rompen se marcan en `### Cambiado` / `### Eliminado`.
 2. `python scripts/quality.py` en verde; `python scripts/test_coverage.py` deja el README al día y
    `python scripts/test_coverage.py --check --min 90` es la puerta que corre el CI (falla si la
    cobertura baja del piso de 90 %).
-3. `python -m build && python -m twine check dist/*` (o deje que lo haga el CI del release).
-4. Etiquete y empuje la etiqueta: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. `python scripts/bundle_assets.py` copia al paquete las skills y docs que sirve el MCP (y la skill del
+   plugin de Claude Code); `--check` es lo que corre `tests/test_assets.py`.
+4. `python -m build && python -m twine check dist/*` (o deje que lo haga el CI del release).
+5. Etiquete y empuje la etiqueta: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 El workflow `release.yml` comprueba que la etiqueta coincide con `_version.py`, construye sdist y
-wheel, los prueba en un entorno limpio, publica el release de GitHub con las notas del CHANGELOG y
-—solo si el repositorio define `PUBLISH_TO_PYPI=true`— los sube a PyPI con *trusted publishing*.
+wheel, los prueba en un entorno limpio, publica el release de GitHub con las notas del CHANGELOG, el
+wheel, los instaladores (`install.ps1`, `install.sh`, `uninstall.ps1`, `uninstall.sh`) y `checksums.txt`, y
+—solo si el repositorio define `PUBLISH_TO_PYPI=true`— sube a PyPI solo el sdist y el wheel con *trusted publishing*.
 
 ## 8. Límites conocidos
 
@@ -128,3 +152,20 @@ wheel, los prueba en un entorno limpio, publica el release de GitHub con las not
 - `dfemu compare` compara huellas (recuento, distintos, suma y primeras filas), no fila a fila.
 - La batería contra el tenant escribe y tarda: va por tandas de 6 a 12 casos.
 - `dfemu ui` depende de la pestaña del editor abierta en el Chrome del usuario.
+- Instalado fuera del repositorio, `dfemu_docs_search`, `dfemu_battery_cases`, `dfemu_battery_run`,
+  `dfemu_coverage` y `dfemu_docs_check` no están disponibles: necesitan `scripts/` y el espejo de `docs/`.
+
+## 9. Orquestación
+
+`dfemu task` programa, encadena, arranca y borra tareas de recarga con la API `scheduling` de Qlik. Solo actúa sobre apps `emu_` del espacio de pruebas, y una tarea no arranca si su script escribe en un archivo que no sea `emu_`. Ejemplo:
+
+```
+dfemu task schedule APP --name emu_diaria --recurrence "RRULE:FREQ=DAILY;BYHOUR=3;BYMINUTE=0;BYSECOND=0" --timezone America/Bogota --enable --apply
+dfemu task chain OTRA_APP --name emu_despues --after ID_TAREA --on succeeded --enable --apply
+dfemu task runs ID_TAREA
+dfemu task enable ID_TAREA --apply   # una tarea deshabilitada no se puede arrancar
+```
+
+Sin `--apply` solo simula. Detalles y trampas (tareas deshabilitadas, destinos de Google Drive) en el apartado 10 ter del documento de hallazgos.
+
+`dfemu reload APP` recarga una app `emu_` (acepta el id o el nombre del flujo) y sigue el estado `QUEUED → RELOADING → SUCCEEDED/FAILED`, mostrando la línea útil del log cuando falla. Igual que el resto, simula sin `--apply`.

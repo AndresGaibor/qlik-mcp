@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 80" width="360" height="80" role="img" aria-label="Qlik MCP">
+  <g transform="translate(8 8)">
+    <rect width="64" height="64" rx="14" fill="#0F766E"/>
+    <g stroke="#FFFFFF" stroke-width="3" stroke-linecap="round">
+      <line x1="18" y1="40" x2="46" y2="22"/>
+      <line x1="18" y1="40" x2="46" y2="58"/>
+    </g>
+    <g fill="#FFFFFF">
+      <circle cx="18" cy="40" r="6"/>
+      <circle cx="46" cy="22" r="6"/>
+      <circle cx="46" cy="58" r="6"/>
+    </g>
+  </g>
+  <text x="84" y="46" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-weight="700" font-size="34" fill="#111827">Qlik MCP</text>
+  <text x="84" y="66" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#6B7280">dfemu</text>
+</svg>

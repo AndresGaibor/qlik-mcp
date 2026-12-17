@@ -1,0 +1,38 @@
+name: Error
+description: Algo no funciona como debería
+labels: [bug]
+body:
+  - type: textarea
+    id: que
+    attributes:
+      label: Qué pasó y qué esperabas
+    validations: { required: true }
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para reproducirlo
+      description: La llamada a la herramienta (`dfemu_...`) con su entrada, si la hay.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Versión (`dfemu --version`)
+    validations: { required: true }
+  - type: dropdown
+    id: cliente
+    attributes:
+      label: Cliente MCP
+      options: [Claude Code, Claude Desktop, GitHub Copilot (VS Code), GitHub Copilot CLI, Cursor, Codex CLI, Gemini CLI, Otro]
+    validations: { required: true }
+  - type: input
+    id: entorno
+    attributes:
+      label: Sistema operativo y versión de Python
+      placeholder: Windows 11, Python 3.12
+    validations: { required: true }
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Salida de `dfemu doctor`
+      description: No imprime el host ni la clave, pero revisa que no incluya nombres que no quieras compartir.
+      render: text

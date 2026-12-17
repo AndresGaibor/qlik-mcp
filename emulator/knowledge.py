@@ -24,14 +24,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import jsonio, redact
+from . import jsonio, paths, redact
 
 Entrada = dict[str, Any]
 Seccion = tuple[str | None, list[str]]
 
 KINDS = ("error", "receta", "hallazgo", "objeto", "preferencia")
 TOPICS = ("dataflow", "script", "automate", "conexiones", "archivos", "ui", "lotes", "general")
-SKILL = Path(__file__).resolve().parents[1] / ".agents" / "skills" / "qlik-aprendido" / "SKILL.md"
+SKILL_REL = ".agents/skills/qlik-aprendido/SKILL.md"
+SKILL = paths.home() / SKILL_REL
 SIN_ENTRADAS = "(sin entradas)"
 
 # Prefijo de herramienta -> tema. El primero que case gana; lo que no case es "general".
@@ -203,7 +204,9 @@ def promote(state_dir: Path, ids: Sequence[str], skill_path: Path = SKILL) -> st
         if any(por_id[i]["kind"] == "error" for i in ids):
             raise ValueError("un error no se promueve: guarda la solución con dfemu_knowledge_add "
                              "kind=receta fixes=<firma> y promueve esa")
-        partes = _partir(skill_path.read_text(encoding="utf-8"))
+        origen = paths.resource(paths.home(), SKILL_REL) if skill_path == SKILL and not skill_path.exists() \
+            else skill_path
+        partes = _partir(origen.read_text(encoding="utf-8"))
         titulos: list[str] = []
         for entrada in (por_id[i] for i in ids):
             titulo = " ".join(redact.publicable(entrada["title"]).split())
@@ -213,6 +216,7 @@ def promote(state_dir: Path, ids: Sequence[str], skill_path: Path = SKILL) -> st
             _poner(partes, entrada["topic"], titulo, vineta)
             entrada["promoted"] = True
             titulos.append(titulo)
+        skill_path.parent.mkdir(parents=True, exist_ok=True)
         skill_path.write_text(_unir(partes), encoding="utf-8")
         _escribir(state_dir, entradas)
     return (
@@ -275,6 +279,8 @@ def _escribir(state_dir: Path, entradas: list[Entrada]) -> None:
 
 
 def _de_skill(ruta: Path) -> list[Entrada]:
+    if ruta == SKILL and not ruta.exists():
+        ruta = paths.resource(paths.home(), SKILL_REL)
     try:
         lineas = ruta.read_text(encoding="utf-8").split("\n")
     except FileNotFoundError:

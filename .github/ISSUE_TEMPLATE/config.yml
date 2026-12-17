@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Vulnerabilidad de seguridad
+    url: https://github.com/AndresGaibor/qlik-mcp/security/advisories/new
+    about: No la publiques como issue; usa el informe privado.

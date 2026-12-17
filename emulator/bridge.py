@@ -9,14 +9,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
-from . import policy
+from . import paths, policy
 from .policy import SafetyError
 
 # Espacio de pruebas donde se permite escribir. Sin valor por omision: se configura
 # con DFEMU_SPACE_ID para que ninguna instalacion escriba en un tenant ajeno.
 SANDBOX_SPACE_ID = os.environ.get("DFEMU_SPACE_ID", "000000000000000000000000")
 PREFIX = policy.DEFAULT_PREFIX
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = str(paths.home())
 TOOLS_DIR = os.path.join(ROOT, ".tools", "qlik")  # donde `dfemu setup` instala la CLI
 CLI_FILE = os.path.join(TOOLS_DIR, "qlik.exe" if os.name == "nt" else "qlik")
 TIMEOUT_S = 60

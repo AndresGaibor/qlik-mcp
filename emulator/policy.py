@@ -13,9 +13,9 @@ import os
 import re
 from dataclasses import dataclass
 
-from . import jsonio
+from . import jsonio, paths
 
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT_DIR = str(paths.home())
 CONFIG = os.path.join(ROOT_DIR, "dfemu.local.json")
 DEFAULT_PREFIX = "emu_"
 _SIN_ESPACIO = "000000000000000000000000"

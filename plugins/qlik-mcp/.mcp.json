@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "dfemu": {
+      "command": "dfemu",
+      "args": ["mcp"],
+      "env": { "DFEMU_MCP_FILTER": "agent" }
+    }
+  }
+}

@@ -5,7 +5,8 @@ import json
 import os
 import re
 import subprocess
-from . import browser, config
+from .. import paths
+from . import browser
 from .browser import FlowError
 
 _CAPTURE_START = r"""async page => {
@@ -67,7 +68,10 @@ def capture_cdp(seconds: int = 120, out: str = "out/captures/cdp.jsonl", match: 
     escucha el protocolo de Chrome y no se pierde nada. Necesita la instancia con --remote-debugging-port.
     """
 
-    script = os.path.join(config.ROOT, "scripts", "cdp_capture.mjs")
+    copia = paths.repo_root()
+    if copia is None:
+        raise FlowError("flow capture cdp necesita una copia del repositorio (scripts/cdp_capture.mjs)")
+    script = str(copia / "scripts" / "cdp_capture.mjs")
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     try:
         p = subprocess.run(["node", script, "--port", os.environ.get("DFEMU_CDP_PORT", "9222"),

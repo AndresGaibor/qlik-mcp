@@ -208,3 +208,25 @@ def test_ask_user_sin_capacidad_devuelve_accion_del_usuario(tmp_path):
     resp = srv(tmp_path).call("dfemu_ask_user", {"question": "¿Continuo?"})
     assert "isError" not in resp
     assert "ACCION DEL USUARIO NECESARIA" in resp["content"][0]["text"]
+
+
+# ----- instalado: sin copia del repositorio -----
+def test_recurso_cae_a_la_copia_del_paquete_si_el_estado_no_tiene_el_documento(tmp_path):
+    s = mcp.Server(tools=mcp.Tools(root=tmp_path), env={}, state_dir=tmp_path / "estado")
+    out = s.handle({"jsonrpc": "2.0", "id": 1, "method": "resources/read",
+                    "params": {"uri": "dfemu://skill/qlik-cloud-mcp"}})
+    fuente = os.path.join(ROOT, ".agents", "skills", "qlik-cloud-mcp", "SKILL.md")
+    with open(fuente, encoding="utf-8", newline="") as fh:
+        esperado = fh.read().replace("\r\n", "\n")[:mcp.MAX_RESOURCE]
+    assert out["result"]["contents"][0]["text"] == esperado
+
+
+def test_sin_copia_del_repo_las_herramientas_de_repo_no_se_anuncian_ni_corren(tmp_path, monkeypatch):
+    from emulator import paths
+
+    monkeypatch.setattr(paths, "repo_root", lambda: None)
+    s = srv(tmp_path)
+    nombres = {t["name"] for t in s.list_tools()}
+    assert "dfemu_coverage" not in nombres and "dfemu_guide" in nombres
+    resp = s.call("dfemu_coverage", {})
+    assert resp["isError"] is True and "copia del repositorio" in resp["content"][0]["text"]

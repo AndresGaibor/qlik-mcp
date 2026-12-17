@@ -50,11 +50,17 @@ jobs:
           /tmp/smoke/bin/dfemu --version
           /tmp/smoke/bin/python -c "import emulator, emulator.doctor; print(emulator.__version__)"
 
+      - name: Instaladores y checksums
+        run: |
+          mkdir publicar
+          cp dist/* scripts/install/install.ps1 scripts/install/install.sh scripts/install/uninstall.ps1 scripts/install/uninstall.sh publicar/
+          (cd publicar && sha256sum * > checksums.txt)
+
       - name: Publicar el release con las notas y los artefactos
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release create "$GITHUB_REF_NAME" publicar/* \
             --title "$GITHUB_REF_NAME" \
             --notes-file notas.md \
             --verify-tag

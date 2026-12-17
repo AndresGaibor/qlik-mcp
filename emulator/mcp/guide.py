@@ -10,7 +10,9 @@ GUIDE = {
         "`dfemu_connection_*`, `dfemu_file_*`, `dfemu_batch_*`); 4. `dfemu_knowledge_add` al aprender algo nuevo.\n"
         "Escritura solo en los espacios y prefijos de dfemu.local.json (por defecto sandbox y emu_). Las conexiones\n"
         "no se crean desde aqui. La interfaz web es opcional (DFEMU_MCP_ALLOW_UI=1). Modos: dataflow, script,\n"
-        "automate, conexiones, impala, archivos, lotes, conocimiento, interfaz, usuario, docs, battery."
+        "automate, conexiones, impala, archivos, lotes, conocimiento, interfaz, usuario, docs, battery.\n"
+        "Si una herramienta no aparece (DFEMU_MCP_FILTER=agent), usa `dfemu_search`, `dfemu_describe` y "
+        "`dfemu_execute`."
     ),
     "dataflow": (
         "Ciclo de un Data Flow:\n"

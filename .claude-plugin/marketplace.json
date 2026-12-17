@@ -1,0 +1,13 @@
+{
+  "name": "qlik-mcp",
+  "owner": { "name": "AndresGaibor" },
+  "description": "Plugins de qlik-mcp para Claude Code.",
+  "plugins": [
+    {
+      "name": "qlik-mcp",
+      "source": "./plugins/qlik-mcp",
+      "description": "Servidor MCP dfemu y skill para operar Qlik Cloud (Data Flows, apps, Qlik script, Automate). Requiere dfemu en el PATH (ver el instalador).",
+      "version": "1.1.0"
+    }
+  ]
+}

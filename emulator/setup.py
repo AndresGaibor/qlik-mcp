@@ -143,6 +143,7 @@ def load_local() -> dict:
 
 def save_local(**values: object) -> None:
     cfg = {**load_local(), **values}
+    os.makedirs(os.path.dirname(LOCAL_CONFIG), exist_ok=True)
     with open(LOCAL_CONFIG, "w", encoding="utf-8") as fh:
         json.dump(cfg, fh, indent=2)
 

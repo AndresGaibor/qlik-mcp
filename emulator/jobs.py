@@ -117,6 +117,8 @@ def _llamada(raw: object, registro: dict[str, tuple[str, str, dict, str]]) -> Ll
     riesgo, _resumen, esquema, _metodo = registro[tool]
     if riesgo == "ui":
         raise ValueError(f"{tool}: la interfaz no va en lotes")
+    if riesgo == "proxy":
+        raise ValueError(f"{tool}: en un lote llama a la herramienta directamente")
     if riesgo in CONFIRMAR and args.get("confirm") is not True:
         raise ValueError(f"{tool} ({riesgo}) necesita args.confirm = true")
     faltan = [k for k in esquema.get("required", []) if k not in args]

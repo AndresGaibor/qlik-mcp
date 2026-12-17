@@ -4,10 +4,20 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ... import policy
+from ... import paths, policy
 from ..core import Failed
 from ..guide import GUIDE
+from ..registry import REGISTRY, REPO_ONLY
 from .base import ToolsBase
+
+META = frozenset({"dfemu_search", "dfemu_describe", "dfemu_execute"})
+# Lo que exige cada riesgo, en la misma frase que usa `dfemu_describe`.
+EXIGE = {
+    "execute": "exige confirm=true",
+    "destructive": "exige confirm=true y DFEMU_MCP_ALLOW_DESTRUCTIVE=1",
+    "ui": "exige DFEMU_MCP_ALLOW_UI=1",
+    "write": "escribe en el tenant (DFEMU_MCP_ALLOW_WRITE=0 la bloquea)",
+}
 
 
 class ReadTools(ToolsBase):
@@ -17,6 +27,41 @@ class ReadTools(ToolsBase):
         if mode not in GUIDE:
             raise Failed(f"modo desconocido `{mode}`; usa uno de: {', '.join(GUIDE)}")
         return GUIDE[mode]
+
+    def tool_search(self, query: str, limit: int = 10) -> str:
+        palabras = query.lower().split()
+        if not palabras:
+            raise Failed("`query` no puede ir vacio")
+        ui = self.env.get("DFEMU_MCP_ALLOW_UI", "0") == "1"
+        copia = paths.repo_root() is not None
+        encontradas: list[tuple[int, str, str, str]] = []
+        for nombre, (riesgo, descripcion, _esquema, _metodo) in REGISTRY.items():
+            if nombre in META or (riesgo == "ui" and not ui) or (nombre in REPO_ONLY and not copia):
+                continue
+            texto = f"{nombre} {descripcion}".lower()
+            if all(p in texto for p in palabras):
+                en_nombre = sum(p in nombre for p in palabras)
+                encontradas.append((en_nombre, nombre, riesgo, descripcion))
+        if not encontradas:
+            return f'sin herramientas para "{query}"; prueba otra palabra o dfemu_guide'
+        encontradas.sort(key=lambda t: (-t[0], t[1]))
+        tope = encontradas[:max(1, min(int(limit), 50))]
+        lineas = [f'{len(tope)} herramientas para "{query}":']
+        lineas += [f"- {n} [{r}]: {d}" for _c, n, r, d in tope]
+        return "\n".join(lineas)
+
+    def tool_describe(self, name: str) -> str:
+        if name not in REGISTRY:
+            raise Failed(f"herramienta desconocida `{name}`; búscala con dfemu_search")
+        riesgo, descripcion, esquema, _metodo = REGISTRY[name]
+        lineas = [f"{name} (riesgo {riesgo})", descripcion]
+        if riesgo in EXIGE:
+            lineas.append(EXIGE[riesgo])
+        lineas.append("esquema:")
+        lineas.append(json.dumps(esquema, ensure_ascii=False, indent=1))
+        confirmar = ', "confirm": true' if riesgo in ("execute", "destructive") else ""
+        lineas.append(f'llamada: dfemu_execute {{"name": "{name}", "arguments": {{...}}{confirmar}}}')
+        return "\n".join(lineas)
 
     def status(self) -> str:
         flows, files, autos = self.remote(False).list_emu()
@@ -75,7 +120,7 @@ class ReadTools(ToolsBase):
         return "\n".join(lines)
 
     def processors(self) -> str:
-        cat = json.loads((self.root / "emulator" / "processors.json").read_text(encoding="utf-8"))
+        cat = json.loads((paths.PACKAGE / "processors.json").read_text(encoding="utf-8"))
         types = sorted(cat)
         cases_file = self.root / "scripts" / "processor_battery_cases.json"
         cases = json.loads(cases_file.read_text(encoding="utf-8")) if cases_file.exists() else {}

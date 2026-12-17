@@ -11,25 +11,20 @@ dfemu mcp            # servidor en stdio (lo arranca el cliente MCP)
 
 ## Registrarlo
 
-Claude Code:
+```bash
+dfemu mcp setup                      # configura los clientes detectados (ver INSTALACION-CLIENTES.md)
+dfemu mcp setup --client cursor      # o solo los que indiques
+dfemu mcp remove                     # quita la entrada dfemu de los clientes
+```
+
+La configuración manual de cada cliente está en [INSTALACION-CLIENTES.md](INSTALACION-CLIENTES.md). En Claude Code:
 
 ```bash
-claude mcp add dfemu -- python -m emulator.cli mcp
+claude mcp add dfemu --scope user -e DFEMU_MCP_FILTER=agent -- <python> -m emulator mcp
 ```
 
-Cualquier otro cliente que lea JSON:
-
-```json
-{
-  "mcpServers": {
-    "dfemu": {
-      "command": "python",
-      "args": ["-m", "emulator.cli", "mcp"],
-      "cwd": "C:/ruta/a/qlik-mcp"
-    }
-  }
-}
-```
+El servidor guarda su estado en `DFEMU_HOME` (la copia de trabajo si lo ejecutas desde el repositorio; si no,
+`~/.dfemu`), así que no hace falta fijar un directorio de trabajo.
 
 El servidor hereda el entorno: usa el contexto de la CLI de Qlik y `dfemu.local.json`, igual que el
 resto de comandos. Sin esos datos responde a las herramientas locales (guía, catálogo, traducción,
@@ -88,6 +83,41 @@ la creación no ejecuta la cadena. Revisa los destinos y lanza `dfemu_automation
 El seguimiento usa el id de esa ejecución, no el último resultado de otra. Si vence el plazo, consulta
 `dfemu_automation_runs` antes de reintentar: dejar de esperar no cancela la ejecución.
 
+## Presets y descubrimiento
+
+Un asistente con ~80 herramientas gasta contexto y, en Copilot, choca con el tope de herramientas.
+`DFEMU_MCP_FILTER` acorta lo que anuncia `tools/list`:
+
+| Valor | Anuncia |
+| --- | --- |
+| vacío | todas (por omisión) |
+| `agent` | el conjunto de trabajo diario (lectura, flujos, apps, scripts, Automate y lotes); es lo que escribe `dfemu mcp setup` |
+| `all` | todas |
+| un prefijo con `*` | las que empiezan por él (por ejemplo `dfemu_task_*`) |
+| nombres exactos | solo esas, separadas por comas |
+
+Se pueden combinar (`agent,dfemu_task_*`). Siempre salen `dfemu_guide`, `dfemu_search`, `dfemu_describe` y
+`dfemu_execute`: con ellas el asistente busca lo que el filtro oculta (`dfemu_search`), lee su esquema
+(`dfemu_describe`) y lo llama por nombre (`dfemu_execute`). El filtro solo acorta la lista: una llamada directa
+a una herramienta oculta se acepta igual.
+
+`dfemu_execute` aplica los permisos de la herramienta interna, sin atajos: el mismo `confirm: true`, el mismo
+`DFEMU_MCP_ALLOW_*`, la misma auditoría (con el nombre de la herramienta interna) y la misma firma de error.
+No se anida ni se puede meter en un lote.
+
+Cada herramienta lleva `title` y las anotaciones MCP de su riesgo:
+
+| Riesgo | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+| --- | --- | --- | --- | --- |
+| `read` | sí | no | sí | no |
+| `local` | no | no | no | no |
+| `write`, `execute`, `ui` | no | no | no | sí |
+| `destructive` | no | sí | no | sí |
+
+En `read`, `openWorldHint` va a propósito en `false`: con `true`, Copilot y Claude Desktop piden confirmación
+en cada lectura. Instalado fuera del repositorio, `dfemu_docs_search`, `dfemu_battery_cases`,
+`dfemu_battery_run`, `dfemu_coverage` y `dfemu_docs_check` no se anuncian y devuelven un error claro.
+
 ## Herramientas
 
 La tabla se genera con `dfemu mcp --markdown` desde el registro. `dfemu mcp --list` muestra el catálogo local.
@@ -125,11 +155,13 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_connection_list` | read | Conexiones existentes (sin secretos) y la referencia para usarlas. |
 | `dfemu_connection_request` | local | Busca una conexión y, si no existe, guía al usuario para crearla. Nunca crea conexiones ni pide credenciales. |
 | `dfemu_coverage` | read | Corre el emulador sobre los samples y resume qué ejecuta y qué no. |
+| `dfemu_describe` | read | Riesgo, esquema de entrada y forma de llamar a una herramienta. |
 | `dfemu_diagnose` | local | Diagnostica un error de Qlik o de dfemu: causa, arreglo, si hace falta preguntar al usuario y lo ya guardado que se parece. No registra nada. |
 | `dfemu_docs_check` | read | Comprueba que la documentación de help.qlik.com esté completa (docsync --check). |
 | `dfemu_docs_search` | read | Busca texto en la documentacion descargada de help.qlik.com. |
 | `dfemu_doctor` | read | Diagnóstico de campo; `online=true` añade una lectura del tenant. |
 | `dfemu_emulate` | read | Ejecuta un .dfw en el emulador local y resume lo escrito. |
+| `dfemu_execute` | proxy | Llama a una herramienta por nombre con sus argumentos; aplica los mismos permisos y confirmaciones que la llamada directa. |
 | `dfemu_file_download` | execute | Exporta un DataFile o una consulta a out/downloads por el motor (exige confirm). |
 | `dfemu_file_list` | read | Archivos de DataFiles del espacio (filtro por carpeta o patrón). |
 | `dfemu_file_preview` | local | Primeras filas de un QVD, CSV, TSV o Parquet; `to_csv` escribe el completo. |
@@ -164,6 +196,7 @@ La primera llamada debería ser `dfemu_knowledge_search`, seguida de `dfemu_guid
 | `dfemu_script_set` | write | Sube un script de Qlik a una app emu_. Valida antes de escribir: si el servidor da errores no sube nada, salvo `force=true`. |
 | `dfemu_script_translate` | read | Traduce un script de Qlik a SQL de DuckDB. |
 | `dfemu_script_validate` | read | Pide al servidor que valide un script (no escribe). |
+| `dfemu_search` | read | Busca herramientas por palabras, también las que oculta DFEMU_MCP_FILTER. |
 | `dfemu_status` | read | Que objetos emu_ hay ahora en el espacio de pruebas. |
 | `dfemu_task_delete` | destructive | Borra una tarea de recarga (exige confirm y permiso). |
 | `dfemu_task_list` | read | Tareas de recarga programadas de una app emu_. |
@@ -231,7 +264,7 @@ sin URL y sin nada con pinta de clave, aunque el `stderr` de la CLI de Qlik los 
 
 ## Auditoría
 
-Cada llamada deja una línea en `.dfemu-mcp/audit.jsonl` (ignorado por git) con fecha, herramienta,
+Cada llamada deja una línea en `<DFEMU_HOME>/.dfemu-mcp/audit.jsonl` (ignorado por git) con fecha, herramienta,
 riesgo, resultado y duración. **Nunca** los argumentos: un script o una ruta pueden llevar datos del
 tenant. `DFEMU_MCP_STATE_DIR` cambia la carpeta.
 

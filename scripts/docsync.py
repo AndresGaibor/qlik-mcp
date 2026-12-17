@@ -30,7 +30,7 @@ INDEX = "https://help.qlik.com/sitemap.xml"
 UA = "dfemu-docsync/0.1 (+https://github.com/AndresGaibor/qlik-mcp)"
 DEFAULT_FAMILY = "cloud-services_en-US"
 # carpetas de docs/ escritas a mano: --prune no las toca nunca
-PROTECTED = {"banco-de-pruebas", "superpowers"}
+PROTECTED = {"banco-de-pruebas", "superpowers", "MCP.md", "OPERACION.md", "INSTALACION-CLIENTES.md"}
 
 
 def _get(url: str, timeout: int = 60, retries: int = 3, backoff: float = 2.0) -> bytes:

@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dfemu"
 dynamic = ["version"]
-description = "Banco de pruebas para los Data Flows de Qlik Cloud: emulador (DuckDB), traductor de scripts y comparador contra el tenant"
+description = "Servidor MCP para Qlik Cloud (Data Flows, apps, Qlik script, Automate) con emulador local de .dfw en DuckDB"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["duckdb>=2.0,<3"]
 authors = [{ name = "AndresGaibor", email = "26318742+AndresGaibor@users.noreply.github.com" }]
-keywords = ["qlik", "qlik-cloud", "dataflow", "emulador", "duckdb", "etl"]
+keywords = ["qlik", "qlik-cloud", "dataflow", "emulador", "duckdb", "etl", "mcp", "model-context-protocol", "copilot", "claude"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
@@ -52,7 +52,7 @@ namespaces = false
 version = {attr = "emulator._version.__version__"}
 
 [tool.setuptools.package-data]
-emulator = ["processors.json", "py.typed", "automate_blocks.json"]
+emulator = ["processors.json", "py.typed", "automate_blocks.json", "assets/**/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

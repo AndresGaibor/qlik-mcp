@@ -214,10 +214,10 @@ def test_un_parametro_obligatorio_que_falta_es_un_error_de_herramienta(tmp_path)
     assert "flow" in resp["result"]["content"][0]["text"]
 
 
-def test_un_recurso_sin_archivo_dice_cual_falta(tmp_path):
+def test_un_recurso_sin_archivo_dice_cual_falta(tmp_path, monkeypatch):
     srv = servidor(tmp_path, tools_obj=mcp.Tools(root=tmp_path))
-    uri = mcp.RESOURCES[0][0]
-    resp = srv.handle({"jsonrpc": "2.0", "id": 8, "method": "resources/read", "params": {"uri": uri}})
+    monkeypatch.setattr(mcp, "RESOURCES", [("dfemu://nada", "nada", "docs/no-existe.md")])
+    resp = srv.handle({"jsonrpc": "2.0", "id": 8, "method": "resources/read", "params": {"uri": "dfemu://nada"}})
     assert resp["error"]["code"] == -32602
     assert resp["error"]["message"].startswith("falta ")
     otro = srv.handle({"jsonrpc": "2.0", "id": 9, "method": "resources/read", "params": {"uri": "eco://no"}})

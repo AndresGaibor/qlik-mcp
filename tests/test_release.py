@@ -5,6 +5,7 @@ release en `CHANGELOG.md`, y los flujos de release y de dependencias en su sitio
 Sin PyYAML: se comprueba el texto de los flujos con regex, como en `test_ci`.
 """
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -41,7 +42,7 @@ def test_la_version_publicada_es_la_del_modulo_y_la_del_servidor_mcp():
 
 def test_el_wheel_lleva_el_catalogo_y_el_marcador_de_tipos():
     texto = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'emulator = ["processors.json", "py.typed", "automate_blocks.json"]' in texto
+    assert 'emulator = ["processors.json", "py.typed", "automate_blocks.json", "assets/**/*.md"]' in texto
     assert (ROOT / "emulator" / "py.typed").is_file()
     assert (ROOT / "emulator" / "processors.json").is_file()
     assert (ROOT / "emulator" / "automate_blocks.json").is_file()
@@ -166,3 +167,10 @@ def test_el_readme_documenta_el_mismo_python_que_el_paquete():
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     minimo = re.search(r'requires-python = ">=(\d+\.\d+)"', pyproject).group(1)
     assert minimo in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_el_plugin_de_claude_code_publica_la_version_del_paquete():
+    plugin = json.loads((ROOT / "plugins" / "qlik-mcp" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    mercado = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+    assert plugin["version"] == __version__
+    assert [p["version"] for p in mercado["plugins"]] == [__version__]

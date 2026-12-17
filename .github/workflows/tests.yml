@@ -64,7 +64,7 @@ jobs:
           import glob, sys, zipfile
           nombres = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
           for exigido in ("emulator/processors.json", "emulator/py.typed", "emulator/doctor.py",
-                          "emulator/automate_blocks.json"):
+                          "emulator/automate_blocks.json", "emulator/assets/skills/qlik-cloud-mcp/SKILL.md"):
               if exigido not in nombres:
                   sys.exit(f"falta {exigido} en el wheel")
           print("wheel completo")
@@ -75,6 +75,7 @@ jobs:
           /tmp/smoke/bin/pip install --disable-pip-version-check dist/*.whl
           /tmp/smoke/bin/dfemu --version
           /tmp/smoke/bin/dfemu mcp --list | grep -c "dfemu_"
+          /tmp/smoke/bin/dfemu mcp setup --dry-run --client cursor
           /tmp/smoke/bin/dfemu coverage | head -3
           /tmp/smoke/bin/dfemu doctor > doctor.txt || true
           grep -q "python" doctor.txt && grep -q "escritura" doctor.txt
@@ -84,3 +85,60 @@ jobs:
         with:
           name: dist
           path: dist/*
+
+  installers:
+    name: instalador (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Construir el wheel
+        shell: bash
+        run: |
+          pip install -r requirements-dev.txt
+          python -m build
+      - name: Publicar wheel y checksums en un servidor local
+        shell: bash
+        run: |
+          mkdir publicar
+          cp dist/*.whl publicar/
+          python -c "import glob, hashlib, os; [print(hashlib.sha256(open(f, 'rb').read()).hexdigest() + '  ' + os.path.basename(f)) for f in glob.glob('publicar/*.whl')]" > publicar/checksums.txt
+          python -m http.server 8765 -d publicar &
+          sleep 2
+          curl -fsS http://127.0.0.1:8765/checksums.txt
+      - name: Instalar y desinstalar (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          DFEMU_RELEASE_URL: http://127.0.0.1:8765
+          DFEMU_NO_SETUP: "1"
+        run: |
+          export DFEMU_HOME="$RUNNER_TEMP/dfemu"
+          sh scripts/install/install.sh
+          "$DFEMU_HOME/bin/dfemu" --version
+          DFEMU_YES=1 sh scripts/install/uninstall.sh
+          test ! -e "$DFEMU_HOME"
+      - name: Instalar y desinstalar (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          DFEMU_RELEASE_URL: http://127.0.0.1:8765
+          DFEMU_NO_SETUP: "1"
+          DFEMU_NO_PATH: "1"
+        run: |
+          $env:DFEMU_HOME = Join-Path $env:RUNNER_TEMP 'dfemu'
+          pwsh -File scripts/install/install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & (Join-Path $env:DFEMU_HOME 'bin\dfemu.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:DFEMU_YES = '1'
+          pwsh -File scripts/install/uninstall.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (Test-Path $env:DFEMU_HOME) { throw 'la carpeta sigue existiendo' }

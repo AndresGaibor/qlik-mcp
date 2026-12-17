@@ -8,7 +8,7 @@ import uuid
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlsplit
 
-from . import automate, impala, policy
+from . import automate, impala, paths, policy
 from .bridge import PREFIX, SANDBOX_SPACE_ID, Bridge, BridgeError, SafetyError, valid_id
 
 # Flujo base que solo se lee y se clona; se configura con DFEMU_BASE_APP.
@@ -266,7 +266,7 @@ class Remote:
 
         Shortcut: solo sirve para los datasets de `data/practica`. Para otro, pasa `fields` a mano.
         """
-        ruta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "practica", name)
+        ruta = os.path.join(paths.home(), "data", "practica", name)
         try:
             with open(ruta, encoding="utf-8-sig") as f:
                 cabecera = f.readline().strip()

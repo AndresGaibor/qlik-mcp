@@ -7,12 +7,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, diagnose, knowledge, redact
+from .. import __version__, diagnose, knowledge, paths, redact
 
 
 def _root() -> Path:
-    """Raiz del repositorio (el paquete vive en `emulator/mcp/core.py`)."""
-    return Path(__file__).resolve().parents[2]
+    """Raiz del estado: el repositorio en una copia de trabajo, `~/.dfemu` instalado (ver `emulator.paths`)."""
+    return paths.home()
 
 PROTOCOL = "2025-06-18"
 

@@ -16,6 +16,13 @@ _I = {"type": "integer"}
 REGISTRY: dict[str, tuple[str, str, dict, str]] = {
     "dfemu_guide": ("read", "Mapa de tareas: por donde empezar y en que orden usar el resto.", _schema(
         {"mode": {"type": "string", "enum": list(GUIDE), "default": "overview"}}), "guide"),
+    "dfemu_search": ("read", "Busca herramientas por palabras, también las que oculta DFEMU_MCP_FILTER.",
+                     _schema({"query": _S, "limit": _I}, ["query"]), "tool_search"),
+    "dfemu_describe": ("read", "Riesgo, esquema de entrada y forma de llamar a una herramienta.",
+                       _schema({"name": _S}, ["name"]), "tool_describe"),
+    "dfemu_execute": ("proxy", ("Llama a una herramienta por nombre con sus argumentos; aplica los mismos permisos "
+                                "y confirmaciones que la llamada directa."),
+                      _schema({"name": _S, "arguments": {"type": "object"}, "confirm": _B}, ["name"]), ""),
     "dfemu_status": ("read", "Que objetos emu_ hay ahora en el espacio de pruebas.", _schema({}), "status"),
     "dfemu_flow_list": ("read", "Flujos visibles (opcional un espacio) y cuales son escribibles por la política.",
                         _schema({"space": _S, "processor": {"type": "string", "description":
@@ -240,6 +247,73 @@ REGISTRY: dict[str, tuple[str, str, dict, str]] = {
         {"job": _S}, ["job"]), "batch_retry"),
     "dfemu_batch_list": ("local", "Ultimos lotes con su estado.", _schema({}), "batch_list"),
 }
+
+# Herramientas que necesitan una copia del repositorio (scripts/, docs/ espejo, corpus): el wheel no las lleva.
+REPO_ONLY = frozenset({"dfemu_docs_search", "dfemu_battery_cases", "dfemu_battery_run", "dfemu_coverage",
+                       "dfemu_docs_check"})
+
+# Anotaciones MCP por riesgo. `read` lleva openWorldHint False a proposito: con True, Copilot y Claude Desktop
+# piden confirmacion en cada lectura.
+ANNOTATIONS: dict[str, dict[str, bool]] = {
+    "read": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "local": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+    "write": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "execute": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "destructive": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
+    "ui": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "proxy": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
+}
+
+
+def tool_title(description: str) -> str:
+    """Titulo corto: el texto de la descripcion hasta el primer `. `, `:` o `(`."""
+    corte = len(description)
+    for marca in (". ", ":", "("):
+        pos = description.find(marca)
+        if pos != -1:
+            corte = min(corte, pos)
+    return description[:corte].strip().rstrip(".").strip()[:60]
+
+
+ALWAYS = ("dfemu_guide", "dfemu_search", "dfemu_describe", "dfemu_execute")
+
+PRESETS: dict[str, frozenset[str]] = {
+    "agent": frozenset({
+        *ALWAYS,
+        "dfemu_knowledge_search", "dfemu_knowledge_add", "dfemu_diagnose", "dfemu_doctor", "dfemu_inventory",
+        "dfemu_status",
+        "dfemu_flow_list", "dfemu_flow_get", "dfemu_flow_clone", "dfemu_flow_build", "dfemu_flow_add_node",
+        "dfemu_flow_set_node", "dfemu_flow_backup", "dfemu_flow_restore",
+        "dfemu_app_list", "dfemu_app_create", "dfemu_app_reload", "dfemu_app_data_model", "dfemu_app_eval",
+        "dfemu_script_get", "dfemu_script_set", "dfemu_script_validate", "dfemu_script_translate",
+        "dfemu_automation_list", "dfemu_automation_template", "dfemu_automation_run", "dfemu_automation_runs",
+        "dfemu_connection_list", "dfemu_file_list", "dfemu_emulate", "dfemu_ask_user", "dfemu_batch_start",
+        "dfemu_batch_status",
+    }),
+}
+
+
+def visible(filtro: str) -> frozenset[str]:
+    """Nombres que `tools/list` anuncia para un `DFEMU_MCP_FILTER`. Vacio: todas (lo de siempre).
+
+    Admite presets (`agent`, `all`), prefijos con `*` y nombres exactos, separados por comas. Las herramientas
+    de `ALWAYS` salen siempre: sin ellas el asistente no podria buscar lo oculto."""
+    if not filtro.strip():
+        return frozenset(REGISTRY)
+    elegidas: set[str] = set(ALWAYS)
+    for crudo in filtro.split(","):
+        token = crudo.strip().lower()
+        if not token:
+            continue
+        if token == "all":
+            elegidas.update(REGISTRY)
+        elif token in PRESETS:
+            elegidas.update(PRESETS[token])
+        elif token.endswith("*"):
+            elegidas.update(n for n in REGISTRY if n.startswith(token[:-1]))
+        elif token in REGISTRY:
+            elegidas.add(token)
+    return frozenset(elegidas)
 
 DOCS_INI, DOCS_FIN = "<!-- herramientas:inicio -->", "<!-- herramientas:fin -->"
 

@@ -93,6 +93,11 @@ def _cmd_compare(a: argparse.Namespace) -> int:
 
 
 def _cmd_mcp(a: argparse.Namespace) -> int:
+    if getattr(a, "mcp_action", None) in ("setup", "remove"):
+        from ..mcp import clients
+        return clients.run(remove=a.mcp_action == "remove", client=a.client,
+                           filtro=getattr(a, "filter", "agent"), read_only=getattr(a, "read_only", False),
+                           dry_run=a.dry_run)
     from .. import mcp as mcp_mod
     return mcp_mod.main(["--list"] if a.list else ["--markdown"] if a.markdown else [])
 

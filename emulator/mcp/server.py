@@ -8,12 +8,12 @@ import time
 from pathlib import Path
 from typing import Any, TextIO
 
-from .. import diagnose, knowledge, redact
+from .. import diagnose, knowledge, paths, redact
 from ..jobs import Jobs
 from .core import (Denied, Failed, PROTOCOL, SERVER, USER_ACTION, _lineas_diagnostico, _lineas_saber,
                    _text)
 from .prompts import PROMPTS, prompt_text
-from .registry import REGISTRY, markdown_table
+from .registry import ANNOTATIONS, REGISTRY, REPO_ONLY, markdown_table, tool_title, visible
 from .resources import KNOWLEDGE_URI, MAX_RESOURCE, RESOURCES
 from .tools import Tools
 
@@ -61,8 +61,11 @@ class Server:
     def check(self, name: str, args: dict) -> str:
         if name not in REGISTRY:
             raise Failed(f"herramienta desconocida `{name}`")
+        if name in REPO_ONLY and paths.repo_root() is None:
+            raise Denied(f"`{name}` necesita una copia del repositorio: "
+                         "git clone https://github.com/AndresGaibor/qlik-mcp")
         risk = REGISTRY[name][0]
-        if risk in ("read", "local"):
+        if risk in ("read", "local", "proxy"):
             return risk
         if risk == "ui":
             if self.env.get("DFEMU_MCP_ALLOW_UI", "0") != "1":
@@ -94,7 +97,26 @@ class Server:
         except OSError:
             pass  # la auditoria nunca tumba una llamada
 
+    def _ejecutar(self, args: dict) -> dict:
+        """`dfemu_execute`: llama a otra herramienta con sus mismos permisos, auditoria y firma de error."""
+        started = time.monotonic()
+        interna = args.get("name")
+        if not isinstance(interna, str) or interna not in REGISTRY:
+            return self._fallo("dfemu_execute", "proxy", started, f"error: herramienta desconocida `{interna}`; "
+                               "búscala con dfemu_search")
+        if interna == "dfemu_execute":
+            return self._fallo("dfemu_execute", "proxy", started, "error: dfemu_execute no se anida")
+        argumentos = args.get("arguments", {})
+        if not isinstance(argumentos, dict):
+            return self._fallo("dfemu_execute", "proxy", started, "error: arguments debe ser un objeto")
+        interior = dict(argumentos)
+        if args.get("confirm") is True:
+            interior["confirm"] = True
+        return self.call(interna, interior)
+
     def call(self, name: str, args: dict) -> dict:
+        if name == "dfemu_execute":
+            return self._ejecutar(args)
         started = time.monotonic()
         risk = "read"
         try:
@@ -120,8 +142,12 @@ class Server:
     def list_tools(self) -> list[dict]:
         # las herramientas de interfaz no se anuncian mientras DFEMU_MCP_ALLOW_UI no esta a 1 (check() las niega igual)
         ui = self.env.get("DFEMU_MCP_ALLOW_UI", "0") == "1"
-        return [{"name": n, "description": d, "inputSchema": s}
-                for n, (riesgo, d, s, _m) in REGISTRY.items() if ui or riesgo != "ui"]
+        mostrar = visible(self.env.get("DFEMU_MCP_FILTER", ""))
+        copia = paths.repo_root() is not None
+        return [{"name": n, "title": tool_title(d), "description": d, "inputSchema": s,
+                 "annotations": ANNOTATIONS[riesgo]}
+                for n, (riesgo, d, s, _m) in REGISTRY.items()
+                if n in mostrar and (ui or riesgo != "ui") and (copia or n not in REPO_ONLY)]
 
     # ----- protocolo -----
     def handle(self, msg: dict) -> dict | None:
@@ -134,9 +160,11 @@ class Server:
                 "capabilities": {"tools": {"listChanged": False}, "resources": {"listChanged": False},
                                  "prompts": {"listChanged": False}},
                 "serverInfo": SERVER,
-                "instructions": ("Lee dfemu://skill/qlik-cloud-mcp. Antes de una tarea: dfemu_guide y "
-                                 "dfemu_knowledge_search. Escritura solo en espacios/prefijos permitidos; conexiones "
-                                 "nunca se crean; la interfaz es opcional (DFEMU_MCP_ALLOW_UI=1).")}}
+                "instructions": ("Empieza con dfemu_guide (mode overview) y dfemu_knowledge_search. Si no ves una "
+                                 "herramienta, búscala con dfemu_search, lee su esquema con dfemu_describe y "
+                                 "llámala con dfemu_execute. Lee dfemu://skill/qlik-cloud-mcp. Escritura solo en "
+                                 "espacios/prefijos permitidos (emu_ por defecto); las conexiones nunca se crean; "
+                                 "la interfaz es opcional (DFEMU_MCP_ALLOW_UI=1).")}}
         if method == "resources/list":
             return {"jsonrpc": "2.0", "id": mid, "result": {"resources": [
                 {"uri": uri, "name": name, "mimeType": "text/markdown"} for uri, name, _p in _recursos()]}}
@@ -149,7 +177,7 @@ class Server:
             match = next((p for u, _n, p in _recursos() if u == uri), None)
             if match is None:
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"recurso desconocido: {uri}"}}
-            path = self.tools.root / match
+            path = paths.resource(self.tools.root, match)
             if not path.exists():
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"falta {match}"}}
             text = path.read_text(encoding="utf-8", errors="replace")[:MAX_RESOURCE]

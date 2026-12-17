@@ -7,10 +7,16 @@ Todo lo que cambia de cara a quien usa el paquete se anota aquí. Formato:
 ## [Sin publicar]
 
 ### Añadido
+- Instaladores `install.ps1` / `install.sh` (y `uninstall.*`): Python 3.11+, entorno en `~/.dfemu`, wheel y `checksums.txt` del release con SHA-256 verificado.
+- `dfemu mcp setup` / `dfemu mcp remove`: configuran Claude Code, Claude Desktop, VS Code, Copilot CLI, Cursor, Codex y Gemini tocando solo la entrada `dfemu`.
+- Presets y descubrimiento: `DFEMU_MCP_FILTER` (`agent`, `all`, prefijos, nombres) y las herramientas `dfemu_search`, `dfemu_describe` y `dfemu_execute`.
+- Las herramientas del MCP llevan `title` y anotaciones por riesgo (`readOnlyHint`, `destructiveHint`, …).
+- Plugin de Claude Code (`qlik-mcp`) y marketplace en el repositorio; plantillas de issues y de PR; logos.
 - POC Data Flow → Impala automática (`docs/banco-de-pruebas/10-poc-dataflow-impala.md`, `scripts/poc_dataflow_impala.py`, guía con `scripts/guia_impala.py`): `dfemu_pipeline_create` busca el flujo por nombre y lee en cada ejecución los archivos que escribe (CSV, Parquet, QVD); resumen con tiempos por archivo.
 - `dfemu_flow_build` admite `targets` (varios destinos) y destinos Parquet/QVD en DataFiles.
 
 ### Cambiado
+- El estado vive en `DFEMU_HOME` (la copia de trabajo si se ejecuta desde el repositorio; si no, `~/.dfemu`) y no en `site-packages`. Los documentos y skills que sirve el MCP viajan dentro del wheel (`emulator/assets`); las herramientas que necesitan el repositorio (`dfemu_docs_search`, `dfemu_battery_*`, `dfemu_coverage`, `dfemu_docs_check`) lo dicen al instalarse fuera de él.
 - Escritor de Impala con carga en bloque (≈1 400-2 000 filas/s frente a ≈38), nombres de tabla y columna normalizados, `TIMESTAMP` inferido y modo decidido al ejecutar. `create` falla antes de insertar si la tabla tiene filas. Lote por defecto 2000.
 - `dataflow_to_impala` cambia de parámetros (`dataflow`, `mode`, `database`, `tables`); desaparecen `targets`, `table_n`, `mode_n`, `dataflow_app`. `writer_script` ya no admite `table_var`, `infer_types`, `mode_var` ni `database_var`. `pipeline_create` usa `replace` por omisión y exige política sobre el Data Flow que recarga.
 - La política admite `LET vTable = '<prefijo>' & expresión` con la guarda de prefijo.

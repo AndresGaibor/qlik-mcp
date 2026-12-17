@@ -18,6 +18,7 @@ dfemu doctor                                     # dice que falta en tu maquina,
 ```bash
 python scripts/quality.py          # ruff check . + mypy + la suite
 python scripts/quality.py --fast   # solo ruff y mypy (segundos)
+python scripts/bundle_assets.py   # copia skills y docs servidos por el MCP al paquete (--check en CI vía tests)
 python scripts/test_coverage.py    # corre la suite y republica la cifra del README
 python scripts/test_coverage.py --check --min 90   # lo que exige el CI: piso de 90 %
 ```

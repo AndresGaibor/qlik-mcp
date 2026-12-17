@@ -1,4 +1,6 @@
-"""Recursos MCP: documentos del repo que el cliente puede abrir."""
+"""Recursos MCP: documentos que el cliente puede abrir.
+
+La ruta es la del repositorio; instalado, `paths.resource` cae a la copia de `emulator/assets`."""
 from __future__ import annotations
 
 KNOWLEDGE_URI = "dfemu://knowledge/local"  # se genera al vuelo desde .dfemu-mcp/knowledge (no versionado)
