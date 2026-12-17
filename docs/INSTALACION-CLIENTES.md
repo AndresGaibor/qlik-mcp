@@ -5,24 +5,25 @@ Cursor, Codex CLI y Gemini CLI. Todos usan el mismo servidor; solo cambia el arc
 
 ## 1. Instalación rápida (recomendada)
 
-No hace falta clonar el repositorio: cada release publica un wheel y los instaladores. Solo necesitas
-**Python 3.11 o superior**.
+Todo viene en la carpeta del proyecto (el zip descomprimido); no se descarga nada del proyecto. Solo necesitas
+**Python 3.11 o superior** y acceso a PyPI para las dependencias (`duckdb`). Desde esa carpeta:
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.ps1 | iex
+powershell -ExecutionPolicy Bypass -File scripts\install\install.ps1
 ```
 
 **Linux y macOS:**
 
 ```bash
-curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.sh | sh
+sh scripts/install/install.sh
 ```
 
-El instalador crea un entorno en `~/.dfemu/venv`, descarga el wheel y `checksums.txt` del mismo release
-(si el SHA-256 no coincide, no instala), copia el comando a `~/.dfemu/bin` (y lo añade al PATH en Windows) y
-ejecuta `dfemu mcp setup`, que **detecta tus clientes y los configura**:
+El instalador crea un entorno en `~/.dfemu/venv`, instala en él el código de la carpeta (o un `.whl` que haya
+junto al script; si hay un `checksums.txt` al lado, comprueba el SHA-256 y no instala si no coincide), copia el
+comando a `~/.dfemu/bin` (y lo añade al PATH en Windows) y ejecuta `dfemu mcp setup`, que **detecta tus
+clientes y los configura**:
 
 ```bash
 dfemu mcp setup --dry-run                   # ver qué haría, sin escribir nada
@@ -37,11 +38,12 @@ nativo de Copilot), `cursor`, `gemini`, `codex`. `setup` no toca otros servidore
 `dfemu`, guarda una copia `<archivo>.bak-dfemu` la primera vez, y si un archivo no es JSON válido (por ejemplo,
 con comentarios) lo deja intacto y te lo dice. Reinicia el cliente después.
 
-**Actualizar:** vuelve a ejecutar el instalador. Cierra antes el cliente que tenga el servidor abierto.
+**Actualizar:** descomprime la versión nueva y vuelve a ejecutar el instalador. Cierra antes el cliente que
+tenga el servidor abierto.
 Para comprobar la versión: `dfemu --version`.
 
-**Desinstalar:** el release publica `uninstall.ps1` y `uninstall.sh`, que quitan las entradas de los
-clientes, el PATH y `~/.dfemu`. Solo borran una carpeta que lleve la marca del instalador
+**Desinstalar:** `scripts/install/uninstall.ps1` o `uninstall.sh` (mismo modo de ejecución) quitan las entradas
+de los clientes, el PATH y `~/.dfemu`. Solo borran una carpeta que lleve la marca del instalador
 (`.dfemu-install`): un `DFEMU_HOME` apuntando a un repositorio no se toca. También puedes desactivar solo el
 servidor con `dfemu mcp remove`.
 
@@ -49,7 +51,8 @@ servidor con `dfemu mcp remove`.
 
 | Variable | Efecto |
 | --- | --- |
-| `DFEMU_RELEASE_URL` | otra fuente para el wheel y `checksums.txt` (por ejemplo, un espejo interno) |
+| `DFEMU_WHEEL` | ruta a un `.whl` a instalar en lugar del código de la carpeta |
+| `DFEMU_PIP_ARGS` | argumentos extra de `pip`, por ejemplo `--no-index --find-links <carpeta>` para instalar sin PyPI |
 | `DFEMU_PYTHON` | intérprete a usar (por omisión, el primero que sea 3.11 o superior) |
 | `DFEMU_HOME` | carpeta de instalación y de estado (por omisión `~/.dfemu`) |
 | `DFEMU_NO_PATH=1` | no toca el PATH (Windows) |
@@ -57,10 +60,11 @@ servidor con `dfemu mcp remove`.
 
 ### Alternativa: plugin de Claude Code
 
-Con `dfemu` ya instalado y en el PATH, el plugin añade la skill que enseña a usar el MCP y registra el servidor:
+Con `dfemu` ya instalado y en el PATH, el plugin añade la skill que enseña a usar el MCP y registra el servidor.
+El marketplace es la propia carpeta del proyecto:
 
 ```
-/plugin marketplace add AndresGaibor/qlik-mcp
+/plugin marketplace add <ruta a la carpeta del proyecto>
 /plugin install qlik-mcp@qlik-mcp
 ```
 
@@ -72,8 +76,7 @@ para no duplicarlo. En Windows el plugin necesita `dfemu` en el PATH.
 Para desarrollar o probar cambios:
 
 ```bash
-git clone https://github.com/AndresGaibor/qlik-mcp.git
-cd qlik-mcp
+cd <carpeta del proyecto>
 python -m venv .venv
 .venv/bin/python -m pip install -e .            # Windows: .venv\Scripts\python.exe
 .venv/bin/python -m emulator mcp setup          # configura los clientes apuntando a este Python
@@ -231,6 +234,6 @@ de pruebas. Detalle en [MCP.md](MCP.md#permisos).
 - **Copilot muestra demasiadas herramientas.** Usa `DFEMU_MCP_FILTER=agent` (lo que escribe `setup`): quedan unas
   40, y `dfemu_search`, `dfemu_describe` y `dfemu_execute` alcanzan el resto.
 - **`dfemu_coverage`, `dfemu_docs_search`… «necesita una copia del repositorio».** Usan `scripts/` y el espejo de
-  `docs/`, que el wheel no lleva. Clona el repositorio y ejecuta desde él (sección 2).
+  `docs/`, que el wheel no lleva. Ejecuta `dfemu` desde la carpeta completa del proyecto (sección 2).
 - **El cliente no encuentra el servidor tras actualizar.** Reinicia el cliente; si sigue, `dfemu mcp setup`
   vuelve a escribir la entrada.

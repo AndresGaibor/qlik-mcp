@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Desinstala Qlik MCP (dfemu) en Linux o macOS: quita la entrada de los clientes MCP y la carpeta de instalacion.
-#   curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/uninstall.sh | sh
+#   sh scripts/install/uninstall.sh
 # Variables: DFEMU_HOME (carpeta, por omision ~/.dfemu), DFEMU_YES=1 (sin confirmacion),
 #            DFEMU_KEEP_STATE=1 (conservar dfemu.local.json, out/ y el estado del MCP)
 set -eu

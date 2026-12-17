@@ -62,8 +62,8 @@ class Server:
         if name not in REGISTRY:
             raise Failed(f"herramienta desconocida `{name}`")
         if name in REPO_ONLY and paths.repo_root() is None:
-            raise Denied(f"`{name}` necesita una copia del repositorio: "
-                         "git clone https://github.com/AndresGaibor/qlik-mcp")
+            raise Denied(f"`{name}` necesita una copia del repositorio (la carpeta completa del proyecto, con "
+                         "scripts/ y docs/): ejecuta dfemu desde ella")
         risk = REGISTRY[name][0]
         if risk in ("read", "local", "proxy"):
             return risk

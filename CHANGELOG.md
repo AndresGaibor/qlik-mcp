@@ -7,11 +7,11 @@ Todo lo que cambia de cara a quien usa el paquete se anota aquí. Formato:
 ## [Sin publicar]
 
 ### Añadido
-- Instaladores `install.ps1` / `install.sh` (y `uninstall.*`): Python 3.11+, entorno en `~/.dfemu`, wheel y `checksums.txt` del release con SHA-256 verificado.
+- Instaladores `scripts/install/install.ps1` / `install.sh` (y `uninstall.*`): Python 3.11+, entorno en `~/.dfemu`; instalan el código de la carpeta del proyecto o un `.whl` local (SHA-256 verificado si hay `checksums.txt`). No descargan nada del proyecto.
 - `dfemu mcp setup` / `dfemu mcp remove`: configuran Claude Code, Claude Desktop, VS Code, Copilot CLI, Cursor, Codex y Gemini tocando solo la entrada `dfemu`.
 - Presets y descubrimiento: `DFEMU_MCP_FILTER` (`agent`, `all`, prefijos, nombres) y las herramientas `dfemu_search`, `dfemu_describe` y `dfemu_execute`.
 - Las herramientas del MCP llevan `title` y anotaciones por riesgo (`readOnlyHint`, `destructiveHint`, …).
-- Plugin de Claude Code (`qlik-mcp`) y marketplace en el repositorio; plantillas de issues y de PR; logos.
+- Plugin de Claude Code (`qlik-mcp`) con marketplace local (la propia carpeta del proyecto); logos.
 - POC Data Flow → Impala automática (`docs/banco-de-pruebas/10-poc-dataflow-impala.md`, `scripts/poc_dataflow_impala.py`, guía con `scripts/guia_impala.py`): `dfemu_pipeline_create` busca el flujo por nombre y lee en cada ejecución los archivos que escribe (CSV, Parquet, QVD); resumen con tiempos por archivo.
 - `dfemu_flow_build` admite `targets` (varios destinos) y destinos Parquet/QVD en DataFiles.
 

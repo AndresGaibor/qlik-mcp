@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["duckdb>=2.0,<3"]
-authors = [{ name = "AndresGaibor", email = "26318742+AndresGaibor@users.noreply.github.com" }]
+authors = [{ name = "Andres Gaibor" }]
 keywords = ["qlik", "qlik-cloud", "dataflow", "emulador", "duckdb", "etl", "mcp", "model-context-protocol", "copilot", "claude"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -25,13 +25,6 @@ classifiers = [
     "Topic :: Software Development :: Testing",
     "Typing :: Typed",
 ]
-
-[project.urls]
-Homepage = "https://github.com/AndresGaibor/qlik-mcp"
-Documentation = "https://github.com/AndresGaibor/qlik-mcp/blob/main/docs/OPERACION.md"
-Changelog = "https://github.com/AndresGaibor/qlik-mcp/blob/main/CHANGELOG.md"
-Issues = "https://github.com/AndresGaibor/qlik-mcp/issues"
-Security = "https://github.com/AndresGaibor/qlik-mcp/blob/main/SECURITY.md"
 
 [project.optional-dependencies]
 test = ["pytest>=9,<10", "pytest-cov>=7,<8"]

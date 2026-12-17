@@ -1,14 +1,21 @@
-# Instala o actualiza Qlik MCP (dfemu) en Windows (volver a ejecutarlo actualiza).
-#   irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.ps1 | iex
-# Variables: DFEMU_RELEASE_URL (otra fuente), DFEMU_PYTHON (interprete), DFEMU_HOME (carpeta, por omision ~\.dfemu),
+# Instala o actualiza Qlik MCP (dfemu) en Windows desde esta carpeta (volver a ejecutarlo actualiza).
+#   powershell -ExecutionPolicy Bypass -File scripts\install\install.ps1
+# Fuente, en este orden: DFEMU_WHEEL (ruta a un .whl), un .whl junto a este script (con su checksums.txt, que se
+# verifica) o, si no hay, el codigo de esta carpeta del proyecto. No descarga nada del proyecto: pip solo baja
+# sus dependencias (duckdb).
+# Variables: DFEMU_WHEEL, DFEMU_PYTHON (interprete), DFEMU_HOME (carpeta, por omision ~\.dfemu),
+#            DFEMU_PIP_ARGS (argumentos extra de pip, p. ej. "--no-index --find-links C:\ruedas"),
 #            DFEMU_NO_PATH=1, DFEMU_NO_SETUP=1
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$base = if ($env:DFEMU_RELEASE_URL) { $env:DFEMU_RELEASE_URL.TrimEnd('/') } else { 'https://github.com/AndresGaibor/qlik-mcp/releases/latest/download' }
+$here = $PSScriptRoot
+if (-not $here) { throw 'Ejecuta este script desde su archivo (powershell -File scripts\install\install.ps1), no por tuberia.' }
 $root = if ($env:DFEMU_HOME) { $env:DFEMU_HOME } else { Join-Path $HOME '.dfemu' }
 $venv = Join-Path $root 'venv'
 $bin = Join-Path $root 'bin'
 $venvPython = Join-Path $venv 'Scripts\python.exe'
+$pipExtra = @()
+if ($env:DFEMU_PIP_ARGS) { $pipExtra = @($env:DFEMU_PIP_ARGS -split '\s+' | Where-Object { $_ }) }
 
 # Un candidato sirve si es Python 3.11 o superior; esto descarta tambien el acceso directo de la Microsoft Store.
 function Test-Python($cmd) {
@@ -28,34 +35,41 @@ $pyExe = $py[0]
 $pyRest = @()
 if ($py.Count -gt 1) { $pyRest = $py[1..($py.Count - 1)] }
 
-# Sin checksum no se instala: el paquete corre con tu API key de Qlik en el contexto de la CLI.
-$sums = (Invoke-WebRequest "$base/checksums.txt" -UseBasicParsing).Content
-if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
-$line = ($sums -split "`n" | Where-Object { $_ -match 'dfemu-\S+-py3-none-any\.whl\s*$' } | Select-Object -First 1)
-if (-not $line) { throw 'checksums.txt no lista el wheel de dfemu' }
-$parts = $line.Trim() -split '\s+'
-$expected = $parts[0].ToLower()
-$asset = $parts[-1].TrimStart('*')
-
-$tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('dfemu-' + [guid]::NewGuid())
-New-Item -ItemType Directory -Force $tmpDir | Out-Null
-$whl = Join-Path $tmpDir $asset  # pip valida el nombre del wheel: se conserva el real
-try {
-  Write-Host "Descargando $asset ..."
-  Invoke-WebRequest "$base/$asset" -OutFile $whl -UseBasicParsing
-  $actual = (Get-FileHash $whl -Algorithm SHA256).Hash.ToLower()
-  if ($actual -ne $expected) { Remove-Item $whl -Force; throw "El checksum no coincide (esperado $expected, obtenido $actual). No se instala." }
-
-  New-Item -ItemType Directory -Force $root, $bin | Out-Null
-  if (-not (Test-Path $venvPython)) {
-    & $pyExe @pyRest -m venv $venv
-    if ($LASTEXITCODE -ne 0) { throw "No se pudo crear el entorno en $venv." }
-  }
-  & $venvPython -m pip install --disable-pip-version-check --upgrade $whl
-  if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar. Si un cliente MCP tiene el servidor abierto, cierralo y repite.' }
-} finally {
-  Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+# Que instalar: un wheel (el indicado o el que acompana al script) o el codigo de la carpeta del proyecto.
+$source = $null
+$wheel = $null
+if ($env:DFEMU_WHEEL) {
+  $wheel = $env:DFEMU_WHEEL
+  if (-not (Test-Path $wheel)) { throw "No existe DFEMU_WHEEL: $wheel" }
+} else {
+  $wheel = (Get-ChildItem -Path $here -Filter 'dfemu-*-py3-none-any.whl' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
 }
+if ($wheel) {
+  # Si junto al wheel hay un checksums.txt, no se instala sin que coincida.
+  $sums = Join-Path (Split-Path -Parent $wheel) 'checksums.txt'
+  if (Test-Path $sums) {
+    $name = Split-Path -Leaf $wheel
+    $line = (Get-Content $sums | Where-Object { $_ -match [regex]::Escape($name) + '\s*$' } | Select-Object -First 1)
+    if (-not $line) { throw "checksums.txt no lista $name" }
+    $expected = ($line.Trim() -split '\s+')[0].ToLower()
+    $actual = (Get-FileHash $wheel -Algorithm SHA256).Hash.ToLower()
+    if ($actual -ne $expected) { throw "El checksum no coincide (esperado $expected, obtenido $actual). No se instala." }
+  }
+  $source = $wheel
+} else {
+  $project = Split-Path -Parent (Split-Path -Parent $here)
+  if (-not (Test-Path (Join-Path $project 'pyproject.toml'))) { throw "No se encontro un wheel ni el proyecto (pyproject.toml) en $project." }
+  $source = $project
+}
+
+New-Item -ItemType Directory -Force $root, $bin | Out-Null
+if (-not (Test-Path $venvPython)) {
+  & $pyExe @pyRest -m venv $venv
+  if ($LASTEXITCODE -ne 0) { throw "No se pudo crear el entorno en $venv." }
+}
+Write-Host "Instalando desde $source ..."
+& $venvPython -m pip install --disable-pip-version-check --upgrade @pipExtra $source
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar. Si un cliente MCP tiene el servidor abierto, cierralo y repite.' }
 
 # El lanzador de pip lleva la ruta absoluta del Python del venv: la copia funciona desde bin\.
 $exe = Join-Path $bin 'dfemu.exe'

@@ -1,6 +1,6 @@
 {
   "name": "qlik-mcp",
-  "owner": { "name": "AndresGaibor" },
+  "owner": { "name": "Andres Gaibor" },
   "description": "Plugins de qlik-mcp para Claude Code.",
   "plugins": [
     {

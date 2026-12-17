@@ -7,8 +7,6 @@
 
 **Deja que tu asistente de IA consulte Qlik Cloud, construya Data Flows, traduzca scripts y emule flujos `.dfw` en local.**
 
-[![tests](https://github.com/AndresGaibor/qlik-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/AndresGaibor/qlik-mcp/actions/workflows/tests.yml)
-[![release](https://img.shields.io/github/v/release/AndresGaibor/qlik-mcp)](https://github.com/AndresGaibor/qlik-mcp/releases)
 [![Licencia MIT](https://img.shields.io/badge/licencia-MIT-green.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![Windows · Linux · macOS](https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-lightgrey)
@@ -19,31 +17,31 @@
 
 **Qlik MCP** es un servidor [MCP](https://modelcontextprotocol.io/) local para Claude, GitHub Copilot, Cursor, Codex y Gemini. Su asistente lee Qlik Cloud, construye y edita Data Flows, valida y recarga apps de Qlik script, opera Automate y traduce scripts a SQL de DuckDB; también emula flujos `.dfw` sin conectar un tenant. El paquete y el comando se llaman **`dfemu`**.
 
-Todo corre en tu equipo. La API key de Qlik se queda en el contexto de la CLI de Qlik (`~/.qlik`): ni el servidor ni el repositorio la guardan.
+Todo corre en tu equipo y todo lo que necesitas viene en esta carpeta: no hay que descargar nada del proyecto. La API key de Qlik se queda en el contexto de la CLI de Qlik (`~/.qlik`): ni el servidor ni esta carpeta la guardan.
 
 ## Instalación
 
-Necesitas **Python 3.11 o superior**. Una línea:
+Descomprime el zip en cualquier carpeta. Necesitas **Python 3.11 o superior** (y acceso a PyPI para que `pip` baje `duckdb`). Desde la carpeta del proyecto:
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.ps1 | iex
+powershell -ExecutionPolicy Bypass -File scripts\install\install.ps1
 ```
 
 **Linux y macOS**
 
 ```bash
-curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.sh | sh
+sh scripts/install/install.sh
 ```
 
-El instalador crea un entorno en `~/.dfemu`, descarga el `.whl` del release, **comprueba su SHA-256** contra `checksums.txt` (si no coincide, no instala) y configura los clientes MCP que detecte.
+El instalador crea un entorno en `~/.dfemu`, instala en él el código de esta carpeta (o un `.whl` que haya junto al script, comprobando su SHA-256 contra `checksums.txt` si existe) y configura los clientes MCP que detecte. Una vez instalado, la carpeta del zip ya no hace falta. Sin acceso a PyPI: `DFEMU_PIP_ARGS="--no-index --find-links <carpeta con las ruedas>"`.
 
 Reinicia tu cliente y pídele:
 
 > Ejecuta `dfemu_guide` con `mode: overview`.
 
-Para **actualizar**, vuelve a ejecutar el instalador.
+Para **actualizar**, descomprime la versión nueva y vuelve a ejecutar el instalador.
 
 <details>
 <summary><b>Clientes que configura</b></summary>
@@ -72,10 +70,10 @@ Solo se toca la entrada `dfemu`; el resto de tu configuración queda igual. La p
 <details>
 <summary><b>Plugin de Claude Code</b></summary>
 
-Con `dfemu` instalado y en el PATH, el plugin añade la skill que enseña a usar el servidor y lo registra:
+Con `dfemu` instalado y en el PATH, el plugin añade la skill que enseña a usar el servidor y lo registra. El marketplace es esta misma carpeta:
 
 ```
-/plugin marketplace add AndresGaibor/qlik-mcp
+/plugin marketplace add <ruta a la carpeta del proyecto>
 /plugin install qlik-mcp@qlik-mcp
 ```
 
@@ -103,25 +101,23 @@ dfemu doctor --online     # comprueba credenciales y permisos con una lectura m�
 <details>
 <summary><b>Instalar a mano o desde el código</b></summary>
 
-Con el wheel del release:
+Con un wheel (`python -m build` lo genera en `dist/`):
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install dfemu-X.Y.Z-py3-none-any.whl           # el .whl del release
+pip install dfemu-X.Y.Z-py3-none-any.whl
 dfemu mcp setup
 ```
 
-Desde el código:
+Desde el código, en la carpeta del proyecto:
 
 ```bash
-git clone https://github.com/AndresGaibor/qlik-mcp.git
-cd qlik-mcp
 python -m venv .venv && . .venv/bin/activate
 pip install -e .
 python -m emulator mcp setup
 ```
 
-`python -m emulator` es el mismo CLI que `dfemu` (útil en Windows cuando el comando no está en el PATH). Fuera de una copia del repositorio, `dfemu_docs_search`, `dfemu_battery_*`, `dfemu_coverage` y `dfemu_docs_check` no están disponibles. `dfemu doctor` diagnostica el entorno; detalle en [docs/OPERACION.md](docs/OPERACION.md).
+`python -m emulator` es el mismo CLI que `dfemu` (útil en Windows cuando el comando no está en el PATH). Fuera de la carpeta completa del proyecto, `dfemu_docs_search`, `dfemu_battery_*`, `dfemu_coverage` y `dfemu_docs_check` no están disponibles. `dfemu doctor` diagnostica el entorno; detalle en [docs/OPERACION.md](docs/OPERACION.md).
 
 </details>
 
@@ -133,14 +129,14 @@ Para quitar el servidor de los clientes sin borrar nada más:
 dfemu mcp remove
 ```
 
-Para desinstalar por completo (clientes, PATH y `~/.dfemu`):
+Para desinstalar por completo (clientes, PATH y `~/.dfemu`), desde la carpeta del proyecto:
 
 ```powershell
-irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/uninstall.ps1 | iex
+powershell -ExecutionPolicy Bypass -File scripts\install\uninstall.ps1
 ```
 
 ```bash
-curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/uninstall.sh | sh
+sh scripts/install/uninstall.sh
 ```
 
 Pide confirmación; `DFEMU_YES=1` la omite y `DFEMU_KEEP_STATE=1` conserva `dfemu.local.json`, `out/` y el estado del MCP. Solo borra una carpeta creada por el instalador. La API key sigue en el contexto de la CLI de Qlik (`~/.qlik`): revócala en Qlik Cloud si ya no la usas.
@@ -199,7 +195,7 @@ El permiso lo aplica el servidor, no el asistente:
 
 - Toda escritura se limita a objetos `emu_*` del espacio de pruebas; la política vive en `dfemu.local.json` (git la ignora). Las conexiones y credenciales nunca se crean desde el MCP.
 - La auditoría (`.dfemu-mcp/audit.jsonl`) guarda herramienta, riesgo, resultado y duración, **nunca los argumentos**. Los errores salen sin el host del tenant, URLs ni claves.
-- El instalador verifica el SHA-256 del wheel y el instalador de clientes solo toca su entrada.
+- Si el instalador usa un `.whl`, verifica su SHA-256 contra `checksums.txt`; `dfemu mcp setup` solo toca su entrada.
 
 Más en [SECURITY.md](SECURITY.md).
 

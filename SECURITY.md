@@ -41,8 +41,7 @@ versiones anteriores no reciben parches: instale el wheel de la versión nueva y
 
 ## Cómo reportar un fallo
 
-**No abra un issue público** con detalles explotables. Escriba a la persona mantenedora del
-repositorio (el contacto está en el perfil de GitHub del proyecto) con:
+**No publique detalles explotables.** Escriba a la persona que le entregó el proyecto con:
 
 1. versión (`dfemu --version`) y sistema operativo;
 2. la traza o el comando que lo reproduce, **con el host del tenant y los ids sustituidos**;

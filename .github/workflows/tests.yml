@@ -99,25 +99,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Construir el wheel
-        shell: bash
-        run: |
-          pip install -r requirements-dev.txt
-          python -m build
-      - name: Publicar wheel y checksums en un servidor local
-        shell: bash
-        run: |
-          mkdir publicar
-          cp dist/*.whl publicar/
-          python -c "import glob, hashlib, os; [print(hashlib.sha256(open(f, 'rb').read()).hexdigest() + '  ' + os.path.basename(f)) for f in glob.glob('publicar/*.whl')]" > publicar/checksums.txt
-          python -m http.server 8765 -d publicar &
-          sleep 2
-          curl -fsS http://127.0.0.1:8765/checksums.txt
       - name: Instalar y desinstalar (Linux)
         if: runner.os == 'Linux'
         shell: bash
         env:
-          DFEMU_RELEASE_URL: http://127.0.0.1:8765
           DFEMU_NO_SETUP: "1"
         run: |
           export DFEMU_HOME="$RUNNER_TEMP/dfemu"
@@ -129,7 +114,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          DFEMU_RELEASE_URL: http://127.0.0.1:8765
           DFEMU_NO_SETUP: "1"
           DFEMU_NO_PATH: "1"
         run: |

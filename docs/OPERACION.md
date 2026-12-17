@@ -9,20 +9,21 @@ de seguridad están en [`SECURITY.md`](../SECURITY.md); lo medido contra Qlik, e
 Requisitos: **Python 3.11 o superior** (3.12 recomendado; el mínimo lo fija DuckDB 2) y, para hablar
 con el tenant, la CLI oficial `qlik` (la instala `dfemu setup` verificando su SHA-256).
 
-**Con el instalador** (deja `dfemu` en `~/.dfemu` y configura los clientes MCP detectados):
+**Con el instalador** (deja `dfemu` en `~/.dfemu` y configura los clientes MCP detectados), desde la carpeta
+del proyecto:
 
 ```powershell
-irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.ps1 | iex   # Windows
+powershell -ExecutionPolicy Bypass -File scripts\install\install.ps1   # Windows
 ```
 
 ```bash
-curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.sh | sh   # Linux y macOS
+sh scripts/install/install.sh   # Linux y macOS
 ```
 
-Verifica el SHA-256 del wheel contra `checksums.txt` del release y no instala si no coincide. Variables y
-detalle: [`INSTALACION-CLIENTES.md`](INSTALACION-CLIENTES.md).
+Instala el código de la carpeta o, si hay un `.whl` junto al script, ese wheel (con su `checksums.txt`, si existe,
+verificado). Variables y detalle: [`INSTALACION-CLIENTES.md`](INSTALACION-CLIENTES.md).
 
-**A mano**, con el wheel del release:
+**A mano**, con un wheel:
 
 ```bash
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
@@ -112,8 +113,8 @@ un estado raro. Si una escritura falla por algo transitorio, se relanza el coman
 
 ## 6. Actualización
 
-Con el instalador, vuelve a ejecutarlo: descarga el wheel más reciente, lo verifica y lo instala sobre el
-entorno de `~/.dfemu`. A mano:
+Con el instalador, descomprime la versión nueva y vuelve a ejecutarlo: se instala sobre el entorno de
+`~/.dfemu`. A mano:
 
 ```bash
 pip install --upgrade dfemu-<nueva>-py3-none-any.whl
@@ -135,12 +136,10 @@ rompen se marcan en `### Cambiado` / `### Eliminado`.
 3. `python scripts/bundle_assets.py` copia al paquete las skills y docs que sirve el MCP (y la skill del
    plugin de Claude Code); `--check` es lo que corre `tests/test_assets.py`.
 4. `python -m build && python -m twine check dist/*` (o deje que lo haga el CI del release).
-5. Etiquete y empuje la etiqueta: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-
-El workflow `release.yml` comprueba que la etiqueta coincide con `_version.py`, construye sdist y
-wheel, los prueba en un entorno limpio, publica el release de GitHub con las notas del CHANGELOG, el
-wheel, los instaladores (`install.ps1`, `install.sh`, `uninstall.ps1`, `uninstall.sh`) y `checksums.txt`, y
-—solo si el repositorio define `PUBLISH_TO_PYPI=true`— sube a PyPI solo el sdist y el wheel con *trusted publishing*.
+5. Si el proyecto vive en un repositorio con CI, `.github/workflows/release.yml` (se dispara con una etiqueta
+   `vX.Y.Z`) comprueba que la etiqueta coincide con `_version.py`, construye y prueba el wheel y lo adjunta a un
+   release junto a los instaladores y `checksums.txt`. Es opcional: para repartir sin repositorio basta el zip
+   de la carpeta del proyecto.
 
 ## 8. Límites conocidos
 

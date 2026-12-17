@@ -1,10 +1,14 @@
 #!/usr/bin/env sh
-# Instala o actualiza Qlik MCP (dfemu) en Linux o macOS (volver a ejecutarlo actualiza).
-#   curl -fsSL https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/install.sh | sh
-# Variables: DFEMU_RELEASE_URL (otra fuente), DFEMU_PYTHON (interprete), DFEMU_HOME (carpeta, por omision ~/.dfemu),
+# Instala o actualiza Qlik MCP (dfemu) en Linux o macOS desde esta carpeta (volver a ejecutarlo actualiza).
+#   sh scripts/install/install.sh
+# Fuente, en este orden: DFEMU_WHEEL (ruta a un .whl), un .whl junto a este script (con su checksums.txt, que se
+# verifica) o, si no hay, el codigo de esta carpeta del proyecto. No descarga nada del proyecto: pip solo baja
+# sus dependencias (duckdb).
+# Variables: DFEMU_WHEEL, DFEMU_PYTHON (interprete), DFEMU_HOME (carpeta, por omision ~/.dfemu),
+#            DFEMU_PIP_ARGS (argumentos extra de pip, p. ej. "--no-index --find-links /ruta/ruedas"),
 #            DFEMU_NO_SETUP=1
 set -eu
-BASE="${DFEMU_RELEASE_URL:-https://github.com/AndresGaibor/qlik-mcp/releases/latest/download}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${DFEMU_HOME:-$HOME/.dfemu}"
 VENV="$ROOT/venv"
 BIN="$ROOT/bin"
@@ -19,28 +23,40 @@ for C in $CANDIDATES; do
 done
 [ -n "$PY" ] || { echo "Hace falta Python 3.11 o superior (python3.12 en tu gestor de paquetes, o python.org) y repite." >&2; exit 1; }
 
-TMPDIR_DFEMU="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR_DFEMU"' EXIT
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
 
-# Sin checksum no se instala: el paquete corre con tu API key de Qlik en el contexto de la CLI.
-SUMS="$(curl -fsSL "$BASE/checksums.txt")"
-LINE="$(printf '%s\n' "$SUMS" | awk '$2 ~ /^\*?dfemu-.*-py3-none-any\.whl$/ { print; exit }')"
-[ -n "$LINE" ] || { echo "checksums.txt no lista el wheel de dfemu" >&2; exit 1; }
-EXPECTED="$(printf '%s\n' "$LINE" | awk '{print $1}')"
-ASSET="$(printf '%s\n' "$LINE" | awk '{n=$2; sub(/^\*/, "", n); print n}')"
-
-# pip valida el nombre del wheel: se conserva el real.
-WHL="$TMPDIR_DFEMU/$ASSET"
-echo "Descargando $ASSET ..."
-curl -fsSL "$BASE/$ASSET" -o "$WHL"
-if command -v sha256sum >/dev/null 2>&1; then ACTUAL="$(sha256sum "$WHL" | awk '{print $1}')"; else ACTUAL="$(shasum -a 256 "$WHL" | awk '{print $1}')"; fi
-[ "$ACTUAL" = "$EXPECTED" ] || { echo "El checksum no coincide (esperado $EXPECTED, obtenido $ACTUAL). No se instala." >&2; exit 1; }
+# Que instalar: un wheel (el indicado o el que acompana al script) o el codigo de la carpeta del proyecto.
+WHEEL="${DFEMU_WHEEL:-}"
+if [ -z "$WHEEL" ]; then
+  for W in "$HERE"/dfemu-*-py3-none-any.whl; do [ -f "$W" ] && { WHEEL="$W"; break; }; done
+fi
+if [ -n "$WHEEL" ]; then
+  [ -f "$WHEEL" ] || { echo "No existe DFEMU_WHEEL: $WHEEL" >&2; exit 1; }
+  # Si junto al wheel hay un checksums.txt, no se instala sin que coincida.
+  SUMS="$(dirname "$WHEEL")/checksums.txt"
+  if [ -f "$SUMS" ]; then
+    NAME="$(basename "$WHEEL")"
+    EXPECTED="$(awk -v n="$NAME" '$2 == n || $2 == "*" n { print $1; exit }' "$SUMS")"
+    [ -n "$EXPECTED" ] || { echo "checksums.txt no lista $NAME" >&2; exit 1; }
+    ACTUAL="$(sha256_of "$WHEEL")"
+    [ "$ACTUAL" = "$EXPECTED" ] || { echo "El checksum no coincide (esperado $EXPECTED, obtenido $ACTUAL). No se instala." >&2; exit 1; }
+  fi
+  SOURCE="$WHEEL"
+else
+  SOURCE="$(cd "$HERE/../.." && pwd)"
+  [ -f "$SOURCE/pyproject.toml" ] || { echo "No se encontro un wheel ni el proyecto (pyproject.toml) en $SOURCE." >&2; exit 1; }
+fi
 
 mkdir -p "$ROOT" "$BIN"
 if [ ! -x "$VENV/bin/python" ]; then
   "$PY" -m venv "$VENV" || { echo "No se pudo crear el entorno en $VENV. En Debian/Ubuntu: instala el paquete python3-venv." >&2; exit 1; }
 fi
-"$VENV/bin/python" -m pip install --disable-pip-version-check --upgrade "$WHL" || {
+echo "Instalando desde $SOURCE ..."
+# DFEMU_PIP_ARGS se divide por espacios a proposito (no admite rutas con espacios).
+# shellcheck disable=SC2086
+"$VENV/bin/python" -m pip install --disable-pip-version-check --upgrade ${DFEMU_PIP_ARGS:-} "$SOURCE" || {
   echo "No se pudo instalar. Si un cliente MCP tiene el servidor abierto, cierralo y repite." >&2; exit 1; }
 
 ln -sf "$VENV/bin/dfemu" "$BIN/dfemu"

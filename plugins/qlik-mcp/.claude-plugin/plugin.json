@@ -2,8 +2,6 @@
   "name": "qlik-mcp",
   "description": "Servidor MCP local para Qlik Cloud: Data Flows, apps, Qlik script y Automate, con la skill que enseña a usarlo.",
   "version": "1.1.0",
-  "author": { "name": "AndresGaibor" },
-  "homepage": "https://github.com/AndresGaibor/qlik-mcp",
-  "repository": "https://github.com/AndresGaibor/qlik-mcp",
+  "author": { "name": "Andres Gaibor" },
   "keywords": ["qlik", "qlik-cloud", "dataflow", "mcp", "etl"]
 }

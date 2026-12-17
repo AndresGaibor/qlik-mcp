@@ -1,5 +1,5 @@
 # Desinstala Qlik MCP (dfemu) en Windows: quita la entrada de los clientes MCP, el PATH y la carpeta de instalacion.
-#   irm https://github.com/AndresGaibor/qlik-mcp/releases/latest/download/uninstall.ps1 | iex
+#   powershell -ExecutionPolicy Bypass -File scripts\install\uninstall.ps1
 # Variables: DFEMU_HOME (carpeta, por omision ~\.dfemu), DFEMU_YES=1 (sin confirmacion),
 #            DFEMU_KEEP_STATE=1 (conservar dfemu.local.json, out\ y el estado del MCP)
 $ErrorActionPreference = 'Stop'

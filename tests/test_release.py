@@ -54,9 +54,9 @@ def test_el_sdist_se_entiende_solo():
         assert f"include {nombre}" in texto, f"el sdist se queda sin {nombre}"
 
 
-def test_los_metadatos_sirven_para_publicar_en_pypi():
+def test_los_metadatos_del_paquete_no_apuntan_a_un_repositorio_externo():
     texto = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert "[project.urls]" in texto and "Homepage" in texto and "Changelog" in texto
+    assert "[project.urls]" not in texto and "github.com" not in texto
     assert '"Typing :: Typed"' in texto  # el paquete publica py.typed
     assert "Programming Language :: Python :: 3.11" in texto
 
